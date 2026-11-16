@@ -1,0 +1,158 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+
+  color-scheme: dark;
+  color: #e8e8e8;
+  background-color: #0f0f0f;
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  background-color: inherit;
+}
+
+html, body {
+  background-color: #0f0f0f !important;
+  color: #e8e8e8;
+}
+
+#root {
+  background-color: #0f0f0f !important;
+  color: #e8e8e8;
+}
+
+a {
+  font-weight: 500;
+  color: #64b5f6;
+  text-decoration: inherit;
+}
+a:hover {
+  color: #90caf9;
+}
+
+button {
+  border-radius: 8px;
+  border: 1px solid #3a3a3a;
+  padding: 0.6em 1.2em;
+  font-size: 1em;
+  font-weight: 500;
+  font-family: inherit;
+  background-color: #1e40af;
+  color: #ffffff;
+  cursor: pointer;
+  transition: all 0.25s;
+}
+button:hover {
+  background-color: #2563eb;
+  border-color: #64b5f6;
+}
+button:focus,
+button:focus-visible {
+  outline: 4px auto #64b5f6;
+}
+
+input, select, textarea {
+  background-color: #1a1a1a;
+  color: #ffffff;
+  border-color: #404040;
+}
+
+input:focus, select:focus, textarea:focus {
+  border-color: #64b5f6;
+  outline: none;
+}
+
+/* Dark mode overrides for Tailwind classes */
+.bg-white {
+  @apply bg-gray-900 !important;
+  color: #ffffff !important;
+}
+
+.hover\:bg-white:hover {
+  @apply bg-gray-800 !important;
+  color: #ffffff !important;
+}
+
+.text-gray-800 {
+  @apply text-gray-100 !important;
+}
+
+.text-gray-600 {
+  @apply text-gray-300 !important;
+}
+
+.border-gray-200 {
+  @apply border-gray-700 !important;
+}
+
+.bg-gray-50 {
+  @apply bg-gray-800 !important;
+}
+
+.bg-gray-300 {
+  @apply bg-gray-700 !important;
+  color: #ffffff !important;
+}
+
+.hover\:bg-gray-400:hover {
+  @apply bg-gray-600 !important;
+  color: #ffffff !important;
+}
+
+.bg-gray-100 {
+  @apply bg-gray-800 !important;
+}
+
+.hover\:bg-gray-100:hover {
+  @apply bg-gray-700 !important;
+}
+
+/* Main containers */
+main, nav, aside, section {
+  background-color: #0f0f0f !important;
+}
+
+div {
+  color: #e8e8e8;
+}
+
+table {
+  background-color: #1a1a1a;
+  color: #e8e8e8;
+}
+
+thead {
+  background-color: #1e40af !important;
+}
+
+th {
+  background-color: #1e40af !important;
+  color: #ffffff !important;
+  font-weight: bold;
+}
+
+tbody tr {
+  background-color: #1a1a1a;
+  color: #ffffff;
+  border-color: #404040;
+}
+
+tbody tr:hover {
+  background-color: #2a2a3a !important;
+  color: #ffffff !important;
+}
+
+td {
+  color: #ffffff;
+  border-color: #404040;
+}

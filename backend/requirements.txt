@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+sqlalchemy
+psycopg[binary]
+python-dotenv
+reportlab>=4.0.0
