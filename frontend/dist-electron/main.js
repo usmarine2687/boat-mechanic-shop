@@ -43,6 +43,7 @@ let mainWindow = null;
 let splashWindow = null;
 let tray = null;
 let backendProcess = null;
+let isQuittingApp = false;
 const isDev = process.env.VITE_DEV_SERVER_URL ? true : false;
 const preloadPath = path.join(__dirname, 'preload.js');
 const appPath = isDev ? process.cwd() : electron_1.app.getAppPath();
@@ -472,17 +473,12 @@ function createWindow() {
         mainWindow.on('closed', () => {
             mainWindow = null;
         });
-        mainWindow.on('minimize', (event) => {
-            event.preventDefault();
-            mainWindow?.hide();
-        });
-        mainWindow.on('close', (event) => {
-            if (!electron_1.app.isQuitting) {
-                event.preventDefault();
-                mainWindow?.hide();
+        mainWindow.on('close', () => {
+            if (!isQuittingApp) {
+                quitApplication();
             }
         });
-        createTray();
+        // Tray is intentionally disabled: closing the window should fully exit the app.
     }
     catch (err) {
         logIt(`Error creating window: ${err}`);
@@ -512,11 +508,7 @@ function setupMenu() {
                     label: 'Exit',
                     accelerator: 'CmdOrCtrl+Q',
                     click: () => {
-                        electron_1.app.isQuitting = true;
-                        if (backendProcess) {
-                            backendProcess.kill();
-                        }
-                        electron_1.app.quit();
+                        quitApplication();
                     },
                 },
             ],
@@ -565,16 +557,12 @@ function createTray() {
         {
             label: 'Exit',
             click: () => {
-                electron_1.app.isQuitting = true;
-                if (backendProcess) {
-                    backendProcess.kill();
-                }
-                electron_1.app.quit();
+                quitApplication();
             },
         },
     ]);
     tray.setContextMenu(contextMenu);
-    tray.on('click', () => {
+    const toggleMainWindow = () => {
         if (mainWindow?.isVisible()) {
             mainWindow.hide();
         }
@@ -582,7 +570,36 @@ function createTray() {
             mainWindow?.show();
             mainWindow?.focus();
         }
+    };
+    // Use double-click for show/hide so single right-click can reliably open the tray menu on Windows.
+    tray.on('double-click', () => {
+        toggleMainWindow();
     });
+    tray.on('right-click', () => {
+        tray?.popUpContextMenu();
+    });
+}
+function quitApplication() {
+    if (isQuittingApp) {
+        return;
+    }
+    isQuittingApp = true;
+    electron_1.app.isQuitting = true;
+    if (backendProcess) {
+        backendProcess.kill();
+        backendProcess = null;
+    }
+    if (frontendServer) {
+        frontendServer.close(() => {
+            electron_1.app.quit();
+        });
+    }
+    else {
+        electron_1.app.quit();
+    }
+    setTimeout(() => {
+        electron_1.app.exit(0);
+    }, 1500);
 }
 // IPC handlers
 electron_1.ipcMain.handle('get-auto-start-enabled', () => {
@@ -640,9 +657,7 @@ X-GNOME-Autostart-enabled=true
     }
 });
 electron_1.app.on('window-all-closed', () => {
-    // Don't quit the app when windows close - it should stay in the system tray
-    // This is a tray app, so we only quit when explicitly requested
-    console.log('All windows closed, but app remains in tray');
+    quitApplication();
 });
 electron_1.app.on('activate', () => {
     if (mainWindow === null) {
@@ -653,7 +668,5 @@ electron_1.app.on('activate', () => {
     }
 });
 electron_1.app.on('before-quit', () => {
-    if (backendProcess) {
-        backendProcess.kill();
-    }
+    quitApplication();
 });

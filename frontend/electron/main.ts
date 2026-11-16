@@ -9,6 +9,7 @@ let mainWindow: BrowserWindow | null = null;
 let splashWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let backendProcess: ChildProcess | null = null;
+let isQuittingApp = false;
 
 const isDev = process.env.VITE_DEV_SERVER_URL ? true : false;
 const preloadPath = path.join(__dirname, 'preload.js');
@@ -475,19 +476,13 @@ function createWindow() {
       mainWindow = null;
     });
 
-    mainWindow.on('minimize', (event: Event) => {
-      event.preventDefault();
-      mainWindow?.hide();
-    });
-
-    mainWindow.on('close', (event: Event) => {
-      if (!app.isQuitting) {
-        event.preventDefault();
-        mainWindow?.hide();
+    mainWindow.on('close', () => {
+      if (!isQuittingApp) {
+        quitApplication();
       }
     });
 
-    createTray();
+    // Tray is intentionally disabled: closing the window should fully exit the app.
   } catch (err) {
     logIt(`Error creating window: ${err}`);
     // Try to show something
@@ -516,11 +511,7 @@ function setupMenu() {
           label: 'Exit',
           accelerator: 'CmdOrCtrl+Q',
           click: () => {
-            app.isQuitting = true;
-            if (backendProcess) {
-              backendProcess.kill();
-            }
-            app.quit();
+            quitApplication();
           },
         },
       ],
@@ -574,25 +565,56 @@ function createTray() {
     {
       label: 'Exit',
       click: () => {
-        app.isQuitting = true;
-        if (backendProcess) {
-          backendProcess.kill();
-        }
-        app.quit();
+        quitApplication();
       },
     },
   ]);
 
   tray.setContextMenu(contextMenu);
 
-  tray.on('click', () => {
+  const toggleMainWindow = () => {
     if (mainWindow?.isVisible()) {
       mainWindow.hide();
     } else {
       mainWindow?.show();
       mainWindow?.focus();
     }
+  };
+
+  // Use double-click for show/hide so single right-click can reliably open the tray menu on Windows.
+  tray.on('double-click', () => {
+    toggleMainWindow();
   });
+
+  tray.on('right-click', () => {
+    tray?.popUpContextMenu();
+  });
+}
+
+function quitApplication() {
+  if (isQuittingApp) {
+    return;
+  }
+
+  isQuittingApp = true;
+  app.isQuitting = true;
+
+  if (backendProcess) {
+    backendProcess.kill();
+    backendProcess = null;
+  }
+
+  if (frontendServer) {
+    frontendServer.close(() => {
+      app.quit();
+    });
+  } else {
+    app.quit();
+  }
+
+  setTimeout(() => {
+    app.exit(0);
+  }, 1500);
 }
 
 // IPC handlers
@@ -650,9 +672,7 @@ X-GNOME-Autostart-enabled=true
 });
 
 app.on('window-all-closed', () => {
-  // Don't quit the app when windows close - it should stay in the system tray
-  // This is a tray app, so we only quit when explicitly requested
-  console.log('All windows closed, but app remains in tray');
+  quitApplication();
 });
 
 app.on('activate', () => {
@@ -664,9 +684,7 @@ app.on('activate', () => {
 });
 
 app.on('before-quit', () => {
-  if (backendProcess) {
-    backendProcess.kill();
-  }
+  quitApplication();
 });
 
 // Extend app namespace for isQuitting flag
