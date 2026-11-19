@@ -1,92 +1,107 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { repairAPI } from '../api';
 
 interface RepairStats {
-  total_repairs: number;
-  pending_repairs: number;
-  completed_today: number;
-  total_revenue: number;
+  active_repairs: number;
+  awaiting_repairs: number;
+  awaiting_payment: number;
+  completed_this_year: number;
 }
+
+const ACTIVE_STATUSES = new Set(['OPEN', 'IN_PROGRESS']);
+const AWAITING_STATUSES = new Set(['AWAITING_PARTS', 'AWAITING_WELDER', 'AWAITING_CUSTOMER']);
+const PAYMENT_STATUSES = new Set(['AWAITING_PAYMENT']);
 
 export default function Dashboard() {
   const [stats, setStats] = useState<RepairStats>({
-    total_repairs: 0,
-    pending_repairs: 0,
-    completed_today: 0,
-    total_revenue: 0,
+    active_repairs: 0,
+    awaiting_repairs: 0,
+    awaiting_payment: 0,
+    completed_this_year: 0,
   });
 
   useEffect(() => {
-    // Load recent repairs to calculate stats
     repairAPI.list(0, 1000)
-      .then(res => {
-        const repairs = res.data;
-        const today = new Date().toDateString();
-        
-        const completed_today = repairs.filter((r: any) => 
-          r.completed_at && new Date(r.completed_at).toDateString() === today
-        ).length;
-        
-        const total_revenue = repairs.reduce((sum: number, r: any) => sum + (r.total || 0), 0);
-        
+      .then((res) => {
+        const repairs = Array.isArray(res.data) ? res.data : [];
+        const currentYear = new Date().getFullYear();
+        const activeRepairs = repairs.filter((repair: any) => ACTIVE_STATUSES.has(String(repair?.status || ''))).length;
+        const awaitingRepairs = repairs.filter((repair: any) => AWAITING_STATUSES.has(String(repair?.status || ''))).length;
+        const awaitingPayment = repairs.filter((repair: any) => PAYMENT_STATUSES.has(String(repair?.status || ''))).length;
+        const completedThisYear = repairs.filter((repair: any) => {
+          if (!repair?.completed_at) return false;
+          return new Date(repair.completed_at).getFullYear() === currentYear;
+        }).length;
+
         setStats({
-          total_repairs: repairs.length,
-          pending_repairs: repairs.filter((r: any) => r.status === 'pending').length,
-          completed_today,
-          total_revenue,
+          active_repairs: activeRepairs,
+          awaiting_repairs: awaitingRepairs,
+          awaiting_payment: awaitingPayment,
+          completed_this_year: completedThisYear,
         });
       })
-      .catch(err => console.error('Error loading repairs:', err));
+      .catch((err) => console.error('Error loading repairs:', err));
   }, []);
 
   const statCards = [
     {
       title: 'Total Repairs',
-      value: stats.total_repairs,
-      color: 'bg-blue-500',
+      value: stats.active_repairs,
+      color: 'bg-blue-600',
+      detail: 'Open & In Progress',
     },
     {
-      title: 'Pending',
-      value: stats.pending_repairs,
-      color: 'bg-yellow-500',
+      title: 'Awaiting',
+      value: stats.awaiting_repairs,
+      color: 'bg-amber-600',
+      detail: 'Parts / Customer / Welder',
     },
     {
-      title: 'Completed Today',
-      value: stats.completed_today,
-      color: 'bg-green-500',
+      title: 'Awaiting Payment',
+      value: stats.awaiting_payment,
+      color: 'bg-fuchsia-600',
+      detail: 'Unpaid tickets',
     },
     {
-      title: 'Total Revenue',
-      value: `$${stats.total_revenue.toFixed(2)}`,
-      color: 'bg-purple-500',
+      title: 'Completed This Year',
+      value: stats.completed_this_year,
+      color: 'bg-emerald-600',
+      detail: 'Completed repairs',
     },
   ];
 
   return (
     <div className="space-y-8">
-      <h1 className="text-4xl font-bold text-primary">Dashboard</h1>
-      
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      <div className="flex items-end justify-between gap-4">
+        <div>
+          <p className="text-sm uppercase tracking-[0.24em] text-gray-400">Overview</p>
+          <h1 className="text-4xl font-bold text-white">Dashboard</h1>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
         {statCards.map((card, idx) => (
-          <div key={idx} className={`${card.color} text-white rounded-lg shadow-lg p-6`}>
-            <h3 className="text-gray-100 text-sm font-medium">{card.title}</h3>
-            <p className="text-3xl font-bold mt-2">{card.value}</p>
+          <div key={idx} className={`${card.color} rounded-xl p-5 shadow-lg shadow-black/30`}>
+            <div className="text-xs font-semibold uppercase tracking-[0.22em] text-gray-200/80">{card.title}</div>
+            <div className="mt-4 text-3xl font-bold text-white">{card.value}</div>
+            <div className="mt-2 text-sm text-gray-200/90">{card.detail}</div>
           </div>
         ))}
       </div>
 
-      <div className="bg-white rounded-lg shadow-lg p-6">
-        <h2 className="text-2xl font-bold text-primary mb-4">Quick Actions</h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <a href="/customers" className="block p-4 bg-blue-50 hover:bg-blue-100 rounded-lg text-center">
-            <p className="text-lg font-semibold text-primary">Add Customer</p>
-          </a>
-          <a href="/boats" className="block p-4 bg-green-50 hover:bg-green-100 rounded-lg text-center">
-            <p className="text-lg font-semibold text-primary">Register Boat</p>
-          </a>
-          <a href="/repairs/new" className="block p-4 bg-purple-50 hover:bg-purple-100 rounded-lg text-center">
-            <p className="text-lg font-semibold text-primary">Create Repair</p>
-          </a>
+      <div className="rounded-2xl border border-gray-800 bg-[#111827] p-6 shadow-lg shadow-black/20">
+        <h2 className="mb-4 text-2xl font-bold text-white">Quick Actions</h2>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <Link to="/customers" className="block rounded-xl border border-blue-500/30 bg-blue-500/10 p-4 text-center transition hover:bg-blue-500/20">
+            <p className="text-lg font-semibold text-white">Add Customer</p>
+          </Link>
+          <Link to="/boats" className="block rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-center transition hover:bg-emerald-500/20">
+            <p className="text-lg font-semibold text-white">Register Boat</p>
+          </Link>
+          <Link to="/repairs/new" className="block rounded-xl border border-violet-500/30 bg-violet-500/10 p-4 text-center transition hover:bg-violet-500/20">
+            <p className="text-lg font-semibold text-white">Create Repair</p>
+          </Link>
         </div>
       </div>
     </div>

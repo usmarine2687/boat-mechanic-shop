@@ -1,7 +1,7 @@
 """
 Pydantic schemas for request/response validation.
 """
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, field_validator
 from typing import Optional, List
 from datetime import datetime
 from enum import Enum
@@ -9,6 +9,7 @@ from enum import Enum
 
 class CustomerType(str, Enum):
     INDIVIDUAL = "INDIVIDUAL"
+    BUSINESS = "BUSINESS"
     SHOP = "SHOP"
 
 
@@ -40,6 +41,7 @@ class CustomerBase(BaseModel):
     city: Optional[str] = None
     state: Optional[str] = None
     zip_code: Optional[str] = None
+    tax_id_number: Optional[str] = None
 
 
 class CustomerCreate(CustomerBase):
@@ -55,6 +57,7 @@ class CustomerUpdate(BaseModel):
     city: Optional[str] = None
     state: Optional[str] = None
     zip_code: Optional[str] = None
+    tax_id_number: Optional[str] = None
 
 
 class CustomerResponse(CustomerBase):
@@ -104,9 +107,18 @@ class EngineBase(BaseModel):
     make: Optional[str] = None
     model: Optional[str] = None
     hours: Optional[float] = None
-    horsepower: Optional[int] = None
+    horsepower: Optional[str] = None
     current_boat_id: Optional[int] = None
     status: str = "installed"
+
+    @field_validator('horsepower', mode='before')
+    @classmethod
+    def normalize_horsepower(cls, value):
+        if value is None or value == '':
+            return None
+        if isinstance(value, (int, float)):
+            return str(value)
+        return str(value).strip()
 
 
 class EngineCreate(EngineBase):
@@ -119,7 +131,7 @@ class EngineUpdate(BaseModel):
     make: Optional[str] = None
     model: Optional[str] = None
     hours: Optional[float] = None
-    horsepower: Optional[int] = None
+    horsepower: Optional[str] = None
     current_boat_id: Optional[int] = None
     status: Optional[str] = None
 
@@ -202,6 +214,7 @@ class RepairBase(BaseModel):
     engine_id: Optional[int] = None
     description: str
     status: RepairStatus = RepairStatus.OPEN
+    mechanic_name: Optional[str] = None
     labor_hours: Optional[float] = None
     labor_rate: Optional[float] = None
     tax_rate: float = 0.0
@@ -220,14 +233,17 @@ class RepairUpdate(BaseModel):
     description: Optional[str] = None
     repair_type: Optional[str] = None
     status: Optional[str] = None
+    mechanic_name: Optional[str] = None
     labor_hours: Optional[float] = None
     labor_rate: Optional[float] = None
     tax_rate: Optional[float] = None
     notes: Optional[str] = None
+    parts: Optional[List[RepairPartItem]] = None
 
 
 class RepairResponse(RepairBase):
     id: int
+    parts: List[PartResponse] = []
     parts_subtotal: float
     labor_subtotal: float
     tax_amount: float

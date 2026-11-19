@@ -8,6 +8,7 @@ interface RepairJob {
   boat_id: number;
   customer_id: number;
   status: string;
+  mechanic_name?: string | null;
   description: string;
   total: number;
   created_at: string;
@@ -96,6 +97,16 @@ export default function Repairs() {
     }
   };
 
+  const updateRepairQuick = async (repairId: number, patch: Partial<RepairJob>) => {
+    try {
+      const response = await repairAPI.update(repairId, patch);
+      setRepairs(prev => prev.map(repair => repair.id === repairId ? { ...repair, ...response.data, ...patch } : repair));
+    } catch (err) {
+      console.error('Error updating repair status:', err);
+      alert('Error updating repair');
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex justify-between items-center">
@@ -169,6 +180,7 @@ export default function Repairs() {
                 <th className="px-6 py-3 text-left">Boat</th>
                 <th className="px-6 py-3 text-left">Description</th>
                 <th className="px-6 py-3 text-left">Status</th>
+                <th className="px-6 py-3 text-left">Mechanic</th>
                 <th className="px-6 py-3 text-left">Total</th>
                 <th className="px-6 py-3 text-left">Job #</th>
                 <th className="px-6 py-3 text-left">Actions</th>
@@ -181,9 +193,36 @@ export default function Repairs() {
                   <td className="px-6 py-3">{repair.boat?.name || 'Unknown'}</td>
                   <td className="px-6 py-3 max-w-md truncate text-gray-700">{repair.description}</td>
                   <td className="px-6 py-3">
-                    <span className={`px-3 py-1 rounded-full text-sm font-semibold ${getStatusColor(repair.status)}`}>
-                      {repair.status}
-                    </span>
+                    <select
+                      value={repair.status || 'OPEN'}
+                      onChange={async (event) => {
+                        const nextStatus = event.target.value;
+                        setRepairs(prev => prev.map(item => item.id === repair.id ? { ...item, status: nextStatus } : item));
+                        await updateRepairQuick(repair.id, { status: nextStatus });
+                      }}
+                      className="w-full rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800"
+                    >
+                      {STATUSES.map(status => (
+                        <option key={status.value} value={status.value}>{status.label}</option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="px-6 py-3">
+                    <input
+                      type="text"
+                      value={repair.mechanic_name || ''}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setRepairs(prev => prev.map(item => item.id === repair.id ? { ...item, mechanic_name: value } : item));
+                      }}
+                      onBlur={async () => {
+                        await updateRepairQuick(repair.id, {
+                          mechanic_name: repair.mechanic_name || null,
+                        });
+                      }}
+                      className="w-32 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800"
+                      placeholder="Mechanic"
+                    />
                   </td>
                   <td className="px-6 py-3 font-semibold">${repair.total.toFixed(2)}</td>
                   <td className="px-6 py-3 text-sm text-gray-600">{repair.job_number}</td>

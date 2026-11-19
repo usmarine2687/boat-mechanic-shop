@@ -62,6 +62,68 @@ process.on('uncaughtException', (error) => {
     logIt(`UNCAUGHT EXCEPTION: ${error.message}`);
     logIt(error.stack || '');
 });
+const settingsFilePath = path.join(electron_1.app.getPath('userData'), 'boat-mechanic-shop-settings.json');
+function readAppSettings() {
+    try {
+        if (!fs.existsSync(settingsFilePath)) {
+            return {};
+        }
+        const raw = fs.readFileSync(settingsFilePath, 'utf-8');
+        return JSON.parse(raw);
+    }
+    catch (error) {
+        logIt(`Failed to read app settings: ${error}`);
+        return {};
+    }
+}
+function writeAppSettings(settings) {
+    try {
+        fs.writeFileSync(settingsFilePath, JSON.stringify(settings, null, 2), 'utf-8');
+    }
+    catch (error) {
+        logIt(`Failed to write app settings: ${error}`);
+    }
+}
+function getBusinessName() {
+    const businessName = readAppSettings().businessName?.trim();
+    return businessName || 'Boat Mechanic Shop';
+}
+function isBusinessNameConfigured() {
+    const { businessName, businessNameConfigured } = readAppSettings();
+    const normalizedName = businessName?.trim();
+    return Boolean(businessNameConfigured || (normalizedName && normalizedName !== 'Boat Mechanic Shop'));
+}
+function saveBusinessName(rawBusinessName) {
+    const businessName = rawBusinessName.trim() || 'Boat Mechanic Shop';
+    writeAppSettings({ businessName, businessNameConfigured: true });
+    electron_1.app.setName(businessName);
+    if (mainWindow) {
+        mainWindow.setTitle(businessName);
+    }
+    if (splashWindow) {
+        splashWindow.setTitle(businessName);
+    }
+    return businessName;
+}
+electron_1.ipcMain.handle('get-business-name', () => getBusinessName());
+electron_1.ipcMain.handle('is-business-name-configured', () => isBusinessNameConfigured());
+electron_1.ipcMain.handle('set-business-name', (_event, businessName) => saveBusinessName(String(businessName || '')));
+electron_1.ipcMain.handle('minimize-window', () => mainWindow?.minimize());
+electron_1.ipcMain.handle('maximize-window', () => {
+    if (!mainWindow)
+        return;
+    if (mainWindow.isMaximized()) {
+        mainWindow.unmaximize();
+    }
+    else {
+        mainWindow.maximize();
+    }
+});
+electron_1.ipcMain.handle('close-window', () => {
+    if (mainWindow) {
+        mainWindow.close();
+    }
+});
 electron_1.app.on('ready', () => {
     logIt('App ready event fired');
     try {
@@ -101,6 +163,8 @@ const splashHTML = `
     h1 {
       font-size: 2.5rem;
       margin-bottom: 20px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
     }
     .spinner {
       border: 4px solid rgba(255, 255, 255, 0.3);
@@ -123,7 +187,7 @@ const splashHTML = `
 </head>
 <body>
   <div class="container">
-    <h1>⚙️ Boat Mechanic Shop</h1>
+    <h1>${getBusinessName()}</h1>
     <div class="spinner"></div>
     <div class="status">Initializing...</div>
   </div>
@@ -136,6 +200,7 @@ function createSplashWindow() {
         height: 400,
         minWidth: 600,
         minHeight: 400,
+        title: getBusinessName(),
         webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
@@ -446,7 +511,11 @@ function createWindow() {
             height: 900,
             minWidth: 800,
             minHeight: 600,
+            title: getBusinessName(),
+            autoHideMenuBar: true,
+            frame: false,
             webPreferences: {
+                preload: preloadPath,
                 nodeIntegration: false,
                 contextIsolation: true,
             },

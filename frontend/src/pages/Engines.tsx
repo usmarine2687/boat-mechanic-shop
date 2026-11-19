@@ -7,7 +7,7 @@ interface Engine {
   engine_type: string;
   make?: string;
   model?: string;
-  horsepower?: number;
+  horsepower?: string;
   current_boat_id?: number;
   status: string;
 }
@@ -18,19 +18,22 @@ interface Boat {
   name?: string;
 }
 
+const emptyForm = {
+  serial_number: '',
+  engine_type: 'INBOARD',
+  make: '',
+  model: '',
+  horsepower: '',
+  current_boat_id: '',
+};
+
 export default function Engines() {
   const [engines, setEngines] = useState<Engine[]>([]);
   const [boats, setBoats] = useState<Boat[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
-  const [formData, setFormData] = useState({
-    serial_number: '',
-    engine_type: 'INBOARD',
-    make: '',
-    model: '',
-    horsepower: '',
-    current_boat_id: '',
-  });
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [formData, setFormData] = useState(emptyForm);
 
   useEffect(() => {
     loadEngines();
@@ -57,6 +60,11 @@ export default function Engines() {
     }
   };
 
+  const resetForm = () => {
+    setFormData(emptyForm);
+    setEditingId(null);
+  };
+
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
     setFormData(prev => ({ ...prev, [name]: value }));
@@ -65,111 +73,169 @@ export default function Engines() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await engineAPI.create({
+      const payload = {
         ...formData,
-        current_boat_id: formData.current_boat_id ? parseInt(formData.current_boat_id as any) : null,
-        horsepower: formData.horsepower ? parseInt(formData.horsepower as any) : null,
-      });
-      setFormData({
-        serial_number: '',
-        engine_type: 'INBOARD',
-        make: '',
-        model: '',
-        horsepower: '',
-        current_boat_id: '',
-      });
+        current_boat_id: formData.current_boat_id ? Number(formData.current_boat_id) : null,
+        horsepower: formData.horsepower || null,
+      };
+
+      if (editingId !== null) {
+        await engineAPI.update(editingId, payload);
+      } else {
+        await engineAPI.create(payload);
+      }
+
+      resetForm();
       setShowForm(false);
-      loadEngines();
+      await loadEngines();
     } catch (err) {
-      console.error('Error creating engine:', err);
-      alert('Error creating engine');
+      console.error('Error saving engine:', err);
+      alert('Error saving engine');
     }
+  };
+
+  const openCreateForm = () => {
+    resetForm();
+    setShowForm(true);
+  };
+
+  const openEditForm = (engine: Engine) => {
+    setEditingId(engine.id);
+    setFormData({
+      serial_number: engine.serial_number,
+      engine_type: engine.engine_type,
+      make: engine.make || '',
+      model: engine.model || '',
+      horsepower: engine.horsepower || '',
+      current_boat_id: engine.current_boat_id ? String(engine.current_boat_id) : '',
+    });
+    setShowForm(true);
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="flex items-center justify-between">
         <h1 className="text-4xl font-bold text-primary">Engines</h1>
         <button
-          onClick={() => setShowForm(!showForm)}
-          className="bg-primary text-white px-6 py-2 rounded-lg hover:bg-opacity-90"
+          onClick={openCreateForm}
+          className="rounded-lg bg-primary px-6 py-2 text-white hover:bg-opacity-90"
         >
           {showForm ? 'Cancel' : 'Add Engine'}
         </button>
       </div>
 
       {showForm && (
-        <div className="bg-white rounded-lg shadow-lg p-6">
-          <h2 className="text-2xl font-bold mb-4">Register New Engine</h2>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <input
-                type="text"
-                name="serial_number"
-                placeholder="Serial Number"
-                value={formData.serial_number}
-                onChange={handleInputChange}
-                required
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-              <select
-                name="engine_type"
-                value={formData.engine_type}
-                onChange={handleInputChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-5 flex items-center justify-between">
+              <h2 className="text-2xl font-bold text-gray-900">{editingId ? 'Edit Engine' : 'Register New Engine'}</h2>
+              <button
+                type="button"
+                onClick={() => { setShowForm(false); resetForm(); }}
+                className="rounded-full border border-gray-300 px-3 py-1 text-sm text-gray-700 hover:border-gray-500"
               >
-                <option value="INBOARD">Inboard</option>
-                <option value="OUTBOARD">Outboard</option>
-                <option value="STERNDRIVE">Sterndrive</option>
-                <option value="PWC">PWC</option>
-              </select>
-              <input
-                type="text"
-                name="make"
-                placeholder="Make (e.g., Volvo, Mercruiser, Yamaha)"
-                value={formData.make}
-                onChange={handleInputChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-              <input
-                type="text"
-                name="model"
-                placeholder="Model"
-                value={formData.model}
-                onChange={handleInputChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-              <input
-                type="number"
-                name="horsepower"
-                placeholder="Horsepower"
-                value={formData.horsepower}
-                onChange={handleInputChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-              <select
-                name="current_boat_id"
-                value={formData.current_boat_id}
-                onChange={handleInputChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              >
-                <option value="">Not installed (optional)</option>
-                {boats.map(b => (
-                  <option key={b.id} value={b.id}>{b.registration_number} - {b.name}</option>
-                ))}
-              </select>
+                Close
+              </button>
             </div>
-            <button
-              type="submit"
-              className="w-full bg-primary text-white py-2 rounded-lg hover:bg-opacity-90"
-            >
-              Register Engine
-            </button>
-          </form>
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-sm font-semibold text-gray-700">Serial number</label>
+                  <input
+                    type="text"
+                    name="serial_number"
+                    placeholder="Serial Number"
+                    value={formData.serial_number}
+                    onChange={handleInputChange}
+                    required
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm font-semibold text-gray-700">Engine type</label>
+                  <select
+                    name="engine_type"
+                    value={formData.engine_type}
+                    onChange={handleInputChange}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+                  >
+                    <option value="INBOARD">Inboard</option>
+                    <option value="OUTBOARD">Outboard</option>
+                    <option value="STERNDRIVE">Sterndrive</option>
+                    <option value="PWC">PWC</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm font-semibold text-gray-700">Manufacturer</label>
+                  <input
+                    type="text"
+                    name="make"
+                    placeholder="Manufacturer"
+                    value={formData.make}
+                    onChange={handleInputChange}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm font-semibold text-gray-700">Model</label>
+                  <input
+                    type="text"
+                    name="model"
+                    placeholder="Model"
+                    value={formData.model}
+                    onChange={handleInputChange}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm font-semibold text-gray-700">Horsepower</label>
+                  <input
+                    type="text"
+                    name="horsepower"
+                    placeholder="250 HO, 350 Mag MPI"
+                    value={formData.horsepower}
+                    onChange={handleInputChange}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm font-semibold text-gray-700">Installed on boat</label>
+                  <select
+                    name="current_boat_id"
+                    value={formData.current_boat_id}
+                    onChange={handleInputChange}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+                  >
+                    <option value="">Not installed</option>
+                    {boats.map(b => (
+                      <option key={b.id} value={b.id}>{b.registration_number} - {b.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => { setShowForm(false); resetForm(); }}
+                  className="rounded-lg border border-gray-300 px-4 py-2 text-gray-700 hover:border-gray-500"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-primary px-5 py-2 font-semibold text-white hover:bg-opacity-90"
+                >
+                  {editingId ? 'Save Engine' : 'Register Engine'}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
-      <div className="bg-white rounded-lg shadow-lg overflow-hidden">
+      <div className="overflow-hidden rounded-lg bg-white shadow-lg">
         {loading ? (
           <p className="p-6 text-center text-gray-500">Loading engines...</p>
         ) : engines.length === 0 ? (
@@ -180,9 +246,10 @@ export default function Engines() {
               <tr>
                 <th className="px-6 py-3 text-left">Serial Number</th>
                 <th className="px-6 py-3 text-left">Type</th>
-                <th className="px-6 py-3 text-left">Make/Model</th>
+                <th className="px-6 py-3 text-left">Manufacturer / Model</th>
                 <th className="px-6 py-3 text-left">HP</th>
                 <th className="px-6 py-3 text-left">Status</th>
+                <th className="px-6 py-3 text-left">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200">
@@ -193,11 +260,20 @@ export default function Engines() {
                   <td className="px-6 py-3">{engine.make && engine.model ? `${engine.make} ${engine.model}` : '-'}</td>
                   <td className="px-6 py-3">{engine.horsepower || '-'}</td>
                   <td className="px-6 py-3">
-                    <span className={`px-3 py-1 rounded-full text-sm font-semibold ${
+                    <span className={`rounded-full px-3 py-1 text-sm font-semibold ${
                       engine.status === 'installed' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'
                     }`}>
                       {engine.status}
                     </span>
+                  </td>
+                  <td className="px-6 py-3">
+                    <button
+                      type="button"
+                      onClick={() => openEditForm(engine)}
+                      className="rounded-md border border-gray-300 bg-white px-3 py-1 text-sm text-gray-700 hover:border-blue-500 hover:text-blue-600"
+                    >
+                      Edit
+                    </button>
                   </td>
                 </tr>
               ))}

@@ -34,6 +34,71 @@ process.on('uncaughtException', (error) => {
   logIt(error.stack || '');
 });
 
+const settingsFilePath = path.join(app.getPath('userData'), 'boat-mechanic-shop-settings.json');
+
+function readAppSettings(): { businessName?: string; businessNameConfigured?: boolean } {
+  try {
+    if (!fs.existsSync(settingsFilePath)) {
+      return {};
+    }
+    const raw = fs.readFileSync(settingsFilePath, 'utf-8');
+    return JSON.parse(raw);
+  } catch (error) {
+    logIt(`Failed to read app settings: ${error}`);
+    return {};
+  }
+}
+
+function writeAppSettings(settings: { businessName?: string; businessNameConfigured?: boolean }) {
+  try {
+    fs.writeFileSync(settingsFilePath, JSON.stringify(settings, null, 2), 'utf-8');
+  } catch (error) {
+    logIt(`Failed to write app settings: ${error}`);
+  }
+}
+
+function getBusinessName(): string {
+  const businessName = readAppSettings().businessName?.trim();
+  return businessName || 'Boat Mechanic Shop';
+}
+
+function isBusinessNameConfigured(): boolean {
+  const { businessName, businessNameConfigured } = readAppSettings();
+  const normalizedName = businessName?.trim();
+  return Boolean(businessNameConfigured || (normalizedName && normalizedName !== 'Boat Mechanic Shop'));
+}
+
+function saveBusinessName(rawBusinessName: string): string {
+  const businessName = rawBusinessName.trim() || 'Boat Mechanic Shop';
+  writeAppSettings({ businessName, businessNameConfigured: true });
+  app.setName(businessName);
+  if (mainWindow) {
+    mainWindow.setTitle(businessName);
+  }
+  if (splashWindow) {
+    splashWindow.setTitle(businessName);
+  }
+  return businessName;
+}
+
+ipcMain.handle('get-business-name', () => getBusinessName());
+ipcMain.handle('is-business-name-configured', () => isBusinessNameConfigured());
+ipcMain.handle('set-business-name', (_event, businessName: string) => saveBusinessName(String(businessName || '')));
+ipcMain.handle('minimize-window', () => mainWindow?.minimize());
+ipcMain.handle('maximize-window', () => {
+  if (!mainWindow) return;
+  if (mainWindow.isMaximized()) {
+    mainWindow.unmaximize();
+  } else {
+    mainWindow.maximize();
+  }
+});
+ipcMain.handle('close-window', () => {
+  if (mainWindow) {
+    mainWindow.close();
+  }
+});
+
 app.on('ready', () => {
   logIt('App ready event fired');
   try {
@@ -73,6 +138,8 @@ const splashHTML = `
     h1 {
       font-size: 2.5rem;
       margin-bottom: 20px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
     }
     .spinner {
       border: 4px solid rgba(255, 255, 255, 0.3);
@@ -95,7 +162,7 @@ const splashHTML = `
 </head>
 <body>
   <div class="container">
-    <h1>⚙️ Boat Mechanic Shop</h1>
+    <h1>${getBusinessName()}</h1>
     <div class="spinner"></div>
     <div class="status">Initializing...</div>
   </div>
@@ -109,6 +176,7 @@ function createSplashWindow() {
     height: 400,
     minWidth: 600,
     minHeight: 400,
+    title: getBusinessName(),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -379,17 +447,18 @@ function startFrontendServer() {
   const distPath = path.join(__dirname, '..', 'dist');
   
   frontendServer = http.createServer((req, res) => {
-    let filePath = path.join(distPath, req.url === '/' ? 'index.html' : req.url);
+    const requestUrl = req.url ?? '/';
+    let filePath = path.join(distPath, requestUrl === '/' ? 'index.html' : requestUrl);
     
     // For SPA, serve index.html for all non-asset routes
-    if (req.url && !req.url.includes('.') && req.url !== '/') {
+    if (!requestUrl.includes('.') && requestUrl !== '/') {
       filePath = path.join(distPath, 'index.html');
     }
     
     fs.readFile(filePath, (err, data) => {
       if (err) {
         // 404 - serve index.html for SPA routing
-        if (req.url !== '/' && !req.url.includes('.')) {
+        if (requestUrl !== '/' && !requestUrl.includes('.')) {
           fs.readFile(path.join(distPath, 'index.html'), (err2, data2) => {
             res.writeHead(200, { 'Content-Type': 'text/html' });
             res.end(data2);
@@ -443,7 +512,11 @@ function createWindow() {
       height: 900,
       minWidth: 800,
       minHeight: 600,
+      title: getBusinessName(),
+      autoHideMenuBar: true,
+      frame: false,
       webPreferences: {
+        preload: preloadPath,
         nodeIntegration: false,
         contextIsolation: true,
       },

@@ -4,6 +4,7 @@ FastAPI application for Boat Mechanic Shop management system.
 from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from datetime import datetime
 import io
@@ -24,6 +25,20 @@ import models
 # Create tables
 Base.metadata.create_all(bind=engine)
 
+with engine.begin() as connection:
+    column_names = connection.execute(text("PRAGMA table_info('repairs')")).fetchall()
+    repair_columns = {row[1] for row in column_names}
+    if 'mechanic_name' not in repair_columns:
+        connection.execute(text("ALTER TABLE repairs ADD COLUMN mechanic_name VARCHAR"))
+
+    customer_columns = {row[1] for row in connection.execute(text("PRAGMA table_info('customers')")).fetchall()}
+    if 'tax_id_number' not in customer_columns:
+        connection.execute(text("ALTER TABLE customers ADD COLUMN tax_id_number VARCHAR"))
+
+    engine_columns = {row[1] for row in connection.execute(text("PRAGMA table_info('engines')")).fetchall()}
+    if 'horsepower' not in engine_columns:
+        connection.execute(text("ALTER TABLE engines ADD COLUMN horsepower VARCHAR"))
+
 app = FastAPI(title="Boat Mechanic Shop API", version="1.0.0")
 
 # Enable CORS for frontend
@@ -41,23 +56,21 @@ async def startup_event():
 
 
 def generate_job_number(db: Session) -> str:
-    """Generate a unique job number in format MMYYXXX (Month, Year, Sequential)"""
+    """Generate a unique job number in format MMYYXXX (Month, Year, Sequential)."""
     from datetime import datetime
+
     today = datetime.utcnow()
     month = str(today.month).zfill(2)
-    year = str(today.year)[2:]  # Last 2 digits of year
-    
-    # Get count of repairs created today
-    today_start = datetime(today.year, today.month, today.day)
-    today_end = datetime(today.year, today.month, today.day, 23, 59, 59)
-    
-    count = db.query(models.Repair).filter(
-        models.Repair.created_at >= today_start,
-        models.Repair.created_at <= today_end
-    ).count()
-    
-    sequence = str(count + 1).zfill(3)
-    return f"{month}{year}{sequence}"
+    year = str(today.year)[2:]
+    prefix = f"{month}{year}"
+
+    sequence = 1
+    while True:
+        candidate = f"{prefix}{str(sequence).zfill(3)}"
+        existing = db.query(models.Repair).filter(models.Repair.job_number == candidate).first()
+        if not existing:
+            return candidate
+        sequence += 1
 
 
 # ============================================================================
@@ -407,8 +420,20 @@ def update_repair(repair_id: int, repair: RepairUpdate, db: Session = Depends(ge
         raise HTTPException(status_code=404, detail="Repair not found")
     
     update_data = repair.dict(exclude_unset=True)
+    parts_data = update_data.pop("parts", None)
+
     for key, value in update_data.items():
         setattr(db_repair, key, value)
+
+    if parts_data is not None:
+        db_repair.parts = []
+        for part_item in parts_data:
+            part_id = part_item.get("part_id") if isinstance(part_item, dict) else getattr(part_item, "part_id", None)
+            if part_id is None:
+                continue
+            part = db.query(models.Part).filter(models.Part.id == part_id).first()
+            if part:
+                db_repair.parts.append(part)
     
     db_repair = calculate_repair_totals(db, db_repair)
     db.add(db_repair)

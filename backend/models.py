@@ -27,6 +27,7 @@ class EngineType(enum.Enum):
 
 class CustomerType(enum.Enum):
     INDIVIDUAL = "INDIVIDUAL"
+    BUSINESS = "BUSINESS"
     SHOP = "SHOP"
 
 
@@ -53,6 +54,7 @@ class Customer(Base):
     city = Column(String, nullable=True)
     state = Column(String, nullable=True)
     zip_code = Column(String, nullable=True)
+    tax_id_number = Column(String, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     
     boats = relationship("Boat", back_populates="owner", foreign_keys="Boat.owner_id")
@@ -86,7 +88,7 @@ class Engine(Base):
     make = Column(String, nullable=True)  # e.g., Volvo, Mercruiser, Yamaha
     model = Column(String, nullable=True)
     hours = Column(Float, nullable=True)  # Operating hours
-    horsepower = Column(Integer, nullable=True)
+    horsepower = Column(String, nullable=True)
     current_boat_id = Column(Integer, ForeignKey('boats.id'), nullable=True)
     status = Column(String, default="installed")  # installed, removed, storage, sold
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -151,6 +153,7 @@ class Repair(Base):
     customer_id = Column(Integer, ForeignKey('customers.id'), nullable=False)
     description = Column(Text, nullable=False)
     status = Column(Enum(RepairStatus), default=RepairStatus.OPEN)
+    mechanic_name = Column(String, nullable=True)
     labor_hours = Column(Float, nullable=True)
     labor_rate = Column(Float, nullable=True)  # Hourly rate
     parts_subtotal = Column(Float, default=0.0)

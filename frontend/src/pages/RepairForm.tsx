@@ -33,6 +33,7 @@ export default function RepairForm() {
     engine_id: '',
     description: '',
     status: 'OPEN',
+    mechanic_name: '',
     labor_hours: '',
     labor_rate: '100',
     tax_rate: '9.75',
@@ -45,9 +46,9 @@ export default function RepairForm() {
   const [showEngineModal, setShowEngineModal] = useState(false);
   const [showPartModal, setShowPartModal] = useState(false);
 
-  const [newCustomer, setNewCustomer] = useState({ name: '', type: 'INDIVIDUAL', contact_info: '' });
-  const [newBoat, setNewBoat] = useState({ name: '', registration_number: '', owner_id: '', boat_type: '' });
-  const [newEngine, setNewEngine] = useState({ serial_number: '', engine_type: 'INBOARD', horsepower: '', current_owner: '' });
+  const [newCustomer, setNewCustomer] = useState({ name: '', type: 'INDIVIDUAL', phone: '' });
+  const [newBoat, setNewBoat] = useState({ name: '', registration_number: '', owner_id: '', make: '', model: '', year: new Date().getFullYear() });
+  const [newEngine, setNewEngine] = useState({ serial_number: '', engine_type: 'INBOARD', make: '', model: '', horsepower: '', current_boat_id: '' });
   const [newPart, setNewPart] = useState({ 
     part_number: '', 
     name: '', 
@@ -119,6 +120,7 @@ export default function RepairForm() {
         engine_id: repair.engine_id || '',
         description: repair.description,
         status: repair.status,
+        mechanic_name: repair.mechanic_name || '',
         labor_hours: repair.labor_hours || '',
         labor_rate: repair.labor_rate || '',
         tax_rate: repair.tax_rate,
@@ -155,25 +157,37 @@ export default function RepairForm() {
 
   const createCustomer = async () => {
     try {
-      const res = await customerAPI.create(newCustomer);
+      const customerPayload = {
+        ...newCustomer,
+        phone: newCustomer.phone || null,
+      };
+
+      const res = await customerAPI.create(customerPayload);
       setCustomers([...customers, res.data]);
       setFormData(prev => ({ ...prev, customer_id: res.data.id }));
-      setNewCustomer({ name: '', type: 'INDIVIDUAL', contact_info: '' });
+      setNewCustomer({ name: '', type: 'INDIVIDUAL', phone: '' });
       setShowCustomerModal(false);
     } catch (err) {
       alert('Error creating customer');
     }
   };
 
-  const createBoat = async () => {
+  const createBoat = async (ownerIdOverride?: string) => {
     try {
+      const ownerId = ownerIdOverride || newBoat.owner_id || formData.customer_id;
+      const normalizedOwnerId = ownerId ? Number(ownerId) : null;
+      if (!normalizedOwnerId) {
+        alert('Please select a customer before creating a boat.');
+        return;
+      }
+
       const res = await boatAPI.create({
         ...newBoat,
-        owner_id: parseInt(newBoat.owner_id),
+        owner_id: normalizedOwnerId,
       });
       setBoats([...boats, res.data]);
       setFormData(prev => ({ ...prev, boat_id: res.data.id }));
-      setNewBoat({ name: '', registration_number: '', owner_id: '', boat_type: '' });
+      setNewBoat({ name: '', registration_number: '', owner_id: '', make: '', model: '', year: new Date().getFullYear() });
       setShowBoatModal(false);
     } catch (err) {
       alert('Error creating boat');
@@ -182,14 +196,20 @@ export default function RepairForm() {
 
   const createEngine = async () => {
     try {
-      const res = await engineAPI.create(newEngine);
+      const payload = {
+        ...newEngine,
+        current_boat_id: newEngine.current_boat_id ? Number(newEngine.current_boat_id) : null,
+        horsepower: newEngine.horsepower || null,
+      };
+
+      const res = await engineAPI.create(payload);
       setEngines([...engines, res.data]);
       setFormData(prev => ({ 
         ...prev, 
         engine_id: res.data.id,
         labor_rate: String(LABOR_RATES[res.data.engine_type] || 100)
       }));
-      setNewEngine({ serial_number: '', engine_type: 'INBOARD', horsepower: '', current_owner: '' });
+      setNewEngine({ serial_number: '', engine_type: 'INBOARD', make: '', model: '', horsepower: '', current_boat_id: '' });
       setShowEngineModal(false);
     } catch (err) {
       alert('Error creating engine');
@@ -263,6 +283,7 @@ export default function RepairForm() {
         customer_id: parseInt(formData.customer_id as any),
         boat_id: parseInt(formData.boat_id as any),
         engine_id: formData.engine_id ? parseInt(formData.engine_id as any) : null,
+        mechanic_name: formData.mechanic_name || null,
         labor_hours: formData.labor_hours ? parseFloat(formData.labor_hours as any) : null,
         labor_rate: formData.labor_rate ? parseFloat(formData.labor_rate as any) : null,
         tax_rate: parseFloat(formData.tax_rate as any),
@@ -418,6 +439,18 @@ export default function RepairForm() {
                 <option value="AWAITING_PICKUP">Awaiting Pickup</option>
                 <option value="COMPLETE">Complete</option>
               </select>
+            </div>
+
+            <div className="mb-4">
+              <label className="block text-sm font-semibold mb-2">Mechanic</label>
+              <input
+                type="text"
+                name="mechanic_name"
+                value={formData.mechanic_name}
+                onChange={handleInputChange}
+                placeholder="Mechanic name"
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+              />
             </div>
           </div>
 
@@ -625,13 +658,13 @@ export default function RepairForm() {
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg"
               >
                 <option value="INDIVIDUAL">Individual</option>
-                <option value="SHOP">Shop</option>
+                <option value="BUSINESS">Business</option>
               </select>
               <input
-                type="text"
-                placeholder="Contact Info"
-                value={newCustomer.contact_info}
-                onChange={(e) => setNewCustomer({...newCustomer, contact_info: e.target.value})}
+                type="tel"
+                placeholder="Phone Number"
+                value={newCustomer.phone}
+                onChange={(e) => setNewCustomer({...newCustomer, phone: e.target.value})}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg"
               />
             </div>
@@ -672,23 +705,33 @@ export default function RepairForm() {
                 value={newBoat.registration_number}
                 onChange={(e) => setNewBoat({...newBoat, registration_number: e.target.value})}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                required
               />
               <input
                 type="text"
-                placeholder="Boat Type"
-                value={newBoat.boat_type}
-                onChange={(e) => setNewBoat({...newBoat, boat_type: e.target.value})}
+                placeholder="Make"
+                value={newBoat.make}
+                onChange={(e) => setNewBoat({...newBoat, make: e.target.value})}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg"
               />
               <input
-                type="hidden"
-                value={formData.customer_id}
-                onChange={(e) => setNewBoat({...newBoat, owner_id: e.target.value})}
+                type="text"
+                placeholder="Model"
+                value={newBoat.model}
+                onChange={(e) => setNewBoat({...newBoat, model: e.target.value})}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+              />
+              <input
+                type="number"
+                placeholder="Year"
+                value={newBoat.year}
+                onChange={(e) => setNewBoat({...newBoat, year: parseInt(e.target.value)})}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
               />
             </div>
             <div className="flex gap-4 mt-6">
               <button
-                onClick={createBoat}
+                onClick={() => createBoat(formData.customer_id)}
                 className="flex-1 bg-primary text-white py-2 rounded-lg hover:bg-opacity-90"
               >
                 Create
@@ -728,19 +771,36 @@ export default function RepairForm() {
                 <option value="PWC">PWC</option>
               </select>
               <input
-                type="number"
-                placeholder="Horsepower"
-                value={newEngine.horsepower}
-                onChange={(e) => setNewEngine({...newEngine, horsepower: e.target.value})}
+                type="text"
+                placeholder="Manufacturer"
+                value={newEngine.make}
+                onChange={(e) => setNewEngine({...newEngine, make: e.target.value})}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg"
               />
               <input
                 type="text"
-                placeholder="Current Owner"
-                value={newEngine.current_owner}
-                onChange={(e) => setNewEngine({...newEngine, current_owner: e.target.value})}
+                placeholder="Model"
+                value={newEngine.model}
+                onChange={(e) => setNewEngine({...newEngine, model: e.target.value})}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg"
               />
+              <input
+                type="text"
+                placeholder="Horsepower (250 HO, 350 Mag MPI)"
+                value={newEngine.horsepower}
+                onChange={(e) => setNewEngine({...newEngine, horsepower: e.target.value})}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+              />
+              <select
+                value={newEngine.current_boat_id}
+                onChange={(e) => setNewEngine({...newEngine, current_boat_id: e.target.value})}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+              >
+                <option value="">Not installed</option>
+                {boats.map(boat => (
+                  <option key={boat.id} value={String(boat.id)}>{boat.name || boat.registration_number} ({boat.registration_number})</option>
+                ))}
+              </select>
             </div>
             <div className="flex gap-4 mt-6">
               <button
