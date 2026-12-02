@@ -1,0 +1,102 @@
+name: Publish desktop installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install backend build dependencies
+        run: python -m pip install -r backend/requirements-build.txt
+
+      - name: Build standalone backend
+        working-directory: backend
+        shell: pwsh
+        run: |
+          $buildRoot = Join-Path $env:RUNNER_TEMP 'boat-mechanic-shop'
+          $buildPath = Join-Path $buildRoot 'build'
+          $specPath = Join-Path $buildRoot 'spec'
+          New-Item -ItemType Directory -Path $buildPath, $specPath -Force | Out-Null
+          python -m PyInstaller --noconfirm --clean --onefile --name boat-mechanic-shop-backend --distpath . --workpath $buildPath --specpath $specPath --collect-all uvicorn --collect-all fastapi --collect-all sqlalchemy --collect-all reportlab main.py
+
+      - name: Verify standalone backend starts
+        working-directory: backend
+        shell: pwsh
+        run: |
+          $databasePath = Join-Path $env:RUNNER_TEMP 'boat-mechanic-shop-smoke.db'
+          $env:DATABASE_URL = "sqlite:///$($databasePath -replace '\\', '/')"
+          $stdout = Join-Path $env:RUNNER_TEMP 'boat-mechanic-shop-backend.stdout.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'boat-mechanic-shop-backend.stderr.log'
+          $server = Start-Process -FilePath '.\boat-mechanic-shop-backend.exe' -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          try {
+            $deadline = (Get-Date).AddSeconds(45)
+            $ready = $false
+            while ((Get-Date) -lt $deadline) {
+              if ($server.HasExited) {
+                break
+              }
+              try {
+                $response = Invoke-RestMethod -Uri 'http://127.0.0.1:8000/openapi.json' -TimeoutSec 2
+                if ($response.openapi) {
+                  $ready = $true
+                  break
+                }
+              } catch {
+                Start-Sleep -Seconds 1
+              }
+            }
+            if (-not $ready) {
+              if (Test-Path $stdout) { Get-Content $stdout }
+              if (Test-Path $stderr) { Get-Content $stderr }
+              throw 'Bundled backend did not become ready within 45 seconds.'
+            }
+          } finally {
+            if (-not $server.HasExited) {
+              Stop-Process -Id $server.Id -Force
+            }
+          }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: frontend
+
+      - name: Build Windows installer
+        run: npm run electron-build
+        working-directory: frontend
+
+      - name: Create GitHub Release with installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $package = Get-Content frontend/package.json -Raw | ConvertFrom-Json
+          $expectedTag = "v$($package.version)"
+          if ($env:GITHUB_REF_NAME -ne $expectedTag) {
+            throw "Release tag must match the frontend version: $expectedTag"
+          }
+          $installer = "frontend/dist/Boat Mechanic Shop Setup $($package.version).exe"
+          if (-not (Test-Path $installer)) {
+            throw "Installer not found: $installer"
+          }
+          gh release create $env:GITHUB_REF_NAME $installer --title "Boat Mechanic Shop $($package.version)" --generate-notes --verify-tag
+          if ($LASTEXITCODE -ne 0) {
+            throw 'GitHub Release creation failed.'
+          }

@@ -102,6 +102,7 @@ ipcMain.handle('close-window', () => {
 app.on('ready', () => {
   logIt('App ready event fired');
   try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
     createSplashWindow();
     startFrontendServer();  // Start frontend first
     startBackend();         // Then start backend
@@ -323,6 +324,7 @@ function startBackend() {
   
   let backendDir: string;
   let backendExecutable: string;
+  let backendArgs: string[];
 
   // Log debug info to a file regardless
   const debugLogFile = path.join(os.tmpdir(), 'boat-debug.log');
@@ -350,7 +352,13 @@ function startBackend() {
     writeDebug(`PROD MODE: backendDir = ${backendDir}`);
   }
 
-  if (platform === 'win32') {
+  const backendScript = path.join(backendDir, 'main.py');
+  const bundledBackendExecutable = path.join(backendDir, 'boat-mechanic-shop-backend.exe');
+
+  if (!isDev && platform === 'win32' && fs.existsSync(bundledBackendExecutable)) {
+    backendExecutable = bundledBackendExecutable;
+    backendArgs = [];
+  } else if (platform === 'win32') {
     // Try venv first, then fall back to system Python
     backendExecutable = path.join(backendDir, 'venv', 'Scripts', 'python.exe');
     if (!fs.existsSync(backendExecutable)) {
@@ -358,27 +366,29 @@ function startBackend() {
       backendExecutable = 'python.exe';
       writeDebug(`Venv python not found, falling back to system Python`);
     }
+    backendArgs = [backendScript];
   } else {
     backendExecutable = path.join(backendDir, 'venv', 'bin', 'python');
     if (!fs.existsSync(backendExecutable)) {
       backendExecutable = 'python';
       writeDebug(`Venv python not found, falling back to system Python`);
     }
+    backendArgs = [backendScript];
   }
-
-  const backendScript = path.join(backendDir, 'main.py');
 
   // Check if files exist
   const backendDirExists = fs.existsSync(backendDir);
-  const backendScriptExists = fs.existsSync(backendScript);
-  const pythonExeExists = fs.existsSync(backendExecutable) || 
-                          backendExecutable === 'python.exe' || 
-                          backendExecutable === 'python';
+  const backendEntryPointExists = backendArgs.length === 0
+    ? fs.existsSync(backendExecutable)
+    : fs.existsSync(backendScript);
+  const backendExecutableExists = fs.existsSync(backendExecutable) ||
+                                  backendExecutable === 'python.exe' ||
+                                  backendExecutable === 'python';
   
   writeDebug(`backendDir exists: ${backendDirExists}`);
-  writeDebug(`backendScript exists: ${backendScriptExists}`);
-  writeDebug(`pythonExe: ${backendExecutable}`);
-  writeDebug(`pythonExe exists or is system Python: ${pythonExeExists}`);
+  writeDebug(`backend entry point exists: ${backendEntryPointExists}`);
+  writeDebug(`backend executable: ${backendExecutable}`);
+  writeDebug(`backend executable exists or is system Python: ${backendExecutableExists}`);
   
   // List what's actually in the backend directory
   if (backendDirExists) {
@@ -393,9 +403,9 @@ function startBackend() {
   logIt(`=== Backend Startup ===`);
   logIt(`isDev: ${isDev}`);
   logIt(`backendDir: ${backendDir}`);
-  logIt(`Files exist - dir: ${backendDirExists}, script: ${backendScriptExists}, python: ${pythonExeExists}`);
+  logIt(`Files exist - dir: ${backendDirExists}, entry point: ${backendEntryPointExists}, executable: ${backendExecutableExists}`);
   
-  if (!backendDirExists || !backendScriptExists || !pythonExeExists) {
+  if (!backendDirExists || !backendEntryPointExists || !backendExecutableExists) {
     logIt(`ERROR: Backend not found!`);
     writeDebug(`ERROR: Backend files not found!`);
     return;
@@ -407,12 +417,18 @@ function startBackend() {
     
     const logFd = fs.openSync(logFile, 'a');
     
-    writeDebug(`About to spawn: ${backendExecutable} ${backendScript}`);
-    logIt(`Spawning: ${backendExecutable} ${backendScript}`);
+    const backendEnv: NodeJS.ProcessEnv = { ...process.env, PYTHONUNBUFFERED: '1' };
+    if (!isDev) {
+      const databasePath = path.join(app.getPath('userData'), 'boat_mechanic_shop.db').replace(/\\/g, '/');
+      backendEnv.DATABASE_URL = `sqlite:///${databasePath}`;
+    }
+
+    writeDebug(`About to spawn: ${backendExecutable} ${backendArgs.join(' ')}`);
+    logIt(`Spawning: ${backendExecutable} ${backendArgs.join(' ')}`);
     
-    backendProcess = spawn(backendExecutable, [backendScript], {
+    backendProcess = spawn(backendExecutable, backendArgs, {
       stdio: ['ignore', logFd, logFd],
-      env: { ...process.env, PYTHONUNBUFFERED: '1' },
+      env: backendEnv,
       windowsHide: true,
       cwd: backendDir
     });

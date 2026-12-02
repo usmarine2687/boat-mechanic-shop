@@ -28,6 +28,14 @@ This will create installers for:
 - **Windows**: NSIS installer (.exe) and portable version
 - **Linux**: AppImage and .deb package
 
+## Publishing a Windows installer
+
+Push a version tag matching `frontend/package.json` (for example, `v0.0.1`) to
+build a Windows installer and standalone backend on GitHub Actions. The workflow
+creates a GitHub Release and attaches the setup executable. A new computer only
+needs that executable; it does not need VS Code, Node.js/npm, or Python installed.
+The generated `dist` folder remains ignored by Git.
+
 ## Features
 
 - Auto-start capability (Windows Startup folder and Linux autostart)
@@ -37,8 +45,8 @@ This will create installers for:
 
 ## Backend Integration
 
-The Electron app automatically starts the Python backend from:
+The Electron app automatically starts the backend from:
 - **Dev mode**: `../backend/main.py` using the local venv
-- **Production**: Bundled Python interpreter and backend
+- **Windows release**: Bundled standalone backend executable
 
-The backend must be properly set up with all dependencies in the venv.
+Production data is stored in the user's Electron application data folder.
