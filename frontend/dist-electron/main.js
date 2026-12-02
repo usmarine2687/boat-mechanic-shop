@@ -1,44 +1,9 @@
-"use strict";
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || (function () {
-    var ownKeys = function(o) {
-        ownKeys = Object.getOwnPropertyNames || function (o) {
-            var ar = [];
-            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
-            return ar;
-        };
-        return ownKeys(o);
-    };
-    return function (mod) {
-        if (mod && mod.__esModule) return mod;
-        var result = {};
-        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
-        __setModuleDefault(result, mod);
-        return result;
-    };
-})();
-Object.defineProperty(exports, "__esModule", { value: true });
-const electron_1 = require("electron");
-const child_process_1 = require("child_process");
-const path = __importStar(require("path"));
-const os = __importStar(require("os"));
-const fs = __importStar(require("fs"));
-const http = __importStar(require("http"));
+import { app, BrowserWindow, Menu, Tray, ipcMain } from 'electron';
+import { spawn } from 'child_process';
+import * as path from 'path';
+import * as os from 'os';
+import * as fs from 'fs';
+import * as http from 'http';
 let mainWindow = null;
 let splashWindow = null;
 let tray = null;
@@ -46,7 +11,7 @@ let backendProcess = null;
 let isQuittingApp = false;
 const isDev = process.env.VITE_DEV_SERVER_URL ? true : false;
 const preloadPath = path.join(__dirname, 'preload.js');
-const appPath = isDev ? process.cwd() : electron_1.app.getAppPath();
+const appPath = isDev ? process.cwd() : app.getAppPath();
 // Setup console logging to stderr (which appears in console output)
 const logIt = (msg) => {
     console.error(`[Boat App] ${msg}`);
@@ -56,13 +21,13 @@ logIt(`isDev: ${isDev}`);
 logIt(`appPath: ${appPath}`);
 logIt(`preloadPath: ${preloadPath}`);
 // Auto-start configuration
-const autoStartPath = path.join(electron_1.app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Boat Mechanic Shop.lnk');
+const autoStartPath = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Boat Mechanic Shop.lnk');
 // Handle any uncaught exceptions
 process.on('uncaughtException', (error) => {
     logIt(`UNCAUGHT EXCEPTION: ${error.message}`);
     logIt(error.stack || '');
 });
-const settingsFilePath = path.join(electron_1.app.getPath('userData'), 'boat-mechanic-shop-settings.json');
+const settingsFilePath = path.join(app.getPath('userData'), 'boat-mechanic-shop-settings.json');
 function readAppSettings() {
     try {
         if (!fs.existsSync(settingsFilePath)) {
@@ -96,7 +61,7 @@ function isBusinessNameConfigured() {
 function saveBusinessName(rawBusinessName) {
     const businessName = rawBusinessName.trim() || 'Boat Mechanic Shop';
     writeAppSettings({ businessName, businessNameConfigured: true });
-    electron_1.app.setName(businessName);
+    app.setName(businessName);
     if (mainWindow) {
         mainWindow.setTitle(businessName);
     }
@@ -105,11 +70,11 @@ function saveBusinessName(rawBusinessName) {
     }
     return businessName;
 }
-electron_1.ipcMain.handle('get-business-name', () => getBusinessName());
-electron_1.ipcMain.handle('is-business-name-configured', () => isBusinessNameConfigured());
-electron_1.ipcMain.handle('set-business-name', (_event, businessName) => saveBusinessName(String(businessName || '')));
-electron_1.ipcMain.handle('minimize-window', () => mainWindow?.minimize());
-electron_1.ipcMain.handle('maximize-window', () => {
+ipcMain.handle('get-business-name', () => getBusinessName());
+ipcMain.handle('is-business-name-configured', () => isBusinessNameConfigured());
+ipcMain.handle('set-business-name', (_event, businessName) => saveBusinessName(String(businessName || '')));
+ipcMain.handle('minimize-window', () => mainWindow?.minimize());
+ipcMain.handle('maximize-window', () => {
     if (!mainWindow)
         return;
     if (mainWindow.isMaximized()) {
@@ -119,12 +84,12 @@ electron_1.ipcMain.handle('maximize-window', () => {
         mainWindow.maximize();
     }
 });
-electron_1.ipcMain.handle('close-window', () => {
+ipcMain.handle('close-window', () => {
     if (mainWindow) {
         mainWindow.close();
     }
 });
-electron_1.app.on('ready', () => {
+app.on('ready', () => {
     logIt('App ready event fired');
     try {
         createSplashWindow();
@@ -195,7 +160,7 @@ const splashHTML = `
 </html>
 `;
 function createSplashWindow() {
-    splashWindow = new electron_1.BrowserWindow({
+    splashWindow = new BrowserWindow({
         width: 600,
         height: 400,
         minWidth: 600,
@@ -359,10 +324,10 @@ function startBackend() {
         // Production: Backend is unpacked outside the asar at resources/app.asar.unpacked/dist/backend
         // app.getAppPath() returns a path inside the asar archive
         // We need to get the actual app folder and navigate to resources
-        const appDir = path.dirname(electron_1.app.getAppPath()); // This gives us the resources folder path
+        const appDir = path.dirname(app.getAppPath()); // This gives us the resources folder path
         const backendPath = path.join(appDir, 'app.asar.unpacked', 'dist', 'backend');
         backendDir = backendPath;
-        writeDebug(`PROD MODE: app.getAppPath() = ${electron_1.app.getAppPath()}`);
+        writeDebug(`PROD MODE: app.getAppPath() = ${app.getAppPath()}`);
         writeDebug(`PROD MODE: appDir = ${appDir}`);
         writeDebug(`PROD MODE: backendDir = ${backendDir}`);
     }
@@ -418,7 +383,7 @@ function startBackend() {
         const logFd = fs.openSync(logFile, 'a');
         writeDebug(`About to spawn: ${backendExecutable} ${backendScript}`);
         logIt(`Spawning: ${backendExecutable} ${backendScript}`);
-        backendProcess = (0, child_process_1.spawn)(backendExecutable, [backendScript], {
+        backendProcess = spawn(backendExecutable, [backendScript], {
             stdio: ['ignore', logFd, logFd],
             env: { ...process.env, PYTHONUNBUFFERED: '1' },
             windowsHide: true,
@@ -449,15 +414,16 @@ function startFrontendServer() {
     }
     const distPath = path.join(__dirname, '..', 'dist');
     frontendServer = http.createServer((req, res) => {
-        let filePath = path.join(distPath, req.url === '/' ? 'index.html' : req.url);
+        const requestUrl = req.url ?? '/';
+        let filePath = path.join(distPath, requestUrl === '/' ? 'index.html' : requestUrl);
         // For SPA, serve index.html for all non-asset routes
-        if (req.url && !req.url.includes('.') && req.url !== '/') {
+        if (!requestUrl.includes('.') && requestUrl !== '/') {
             filePath = path.join(distPath, 'index.html');
         }
         fs.readFile(filePath, (err, data) => {
             if (err) {
                 // 404 - serve index.html for SPA routing
-                if (req.url !== '/' && !req.url.includes('.')) {
+                if (requestUrl !== '/' && !requestUrl.includes('.')) {
                     fs.readFile(path.join(distPath, 'index.html'), (err2, data2) => {
                         res.writeHead(200, { 'Content-Type': 'text/html' });
                         res.end(data2);
@@ -506,7 +472,7 @@ function createWindow() {
             indexUrl = `http://127.0.0.1:${FRONTEND_PORT}`;
         }
         logIt(`Loading frontend from: ${indexUrl}`);
-        mainWindow = new electron_1.BrowserWindow({
+        mainWindow = new BrowserWindow({
             width: 1400,
             height: 900,
             minWidth: 800,
@@ -554,7 +520,7 @@ function createWindow() {
         // Try to show something
         try {
             if (!mainWindow) {
-                mainWindow = new electron_1.BrowserWindow({
+                mainWindow = new BrowserWindow({
                     width: 800,
                     height: 600,
                 });
@@ -595,8 +561,8 @@ function setupMenu() {
             ],
         },
     ];
-    const menu = electron_1.Menu.buildFromTemplate(template);
-    electron_1.Menu.setApplicationMenu(menu);
+    const menu = Menu.buildFromTemplate(template);
+    Menu.setApplicationMenu(menu);
 }
 function createTray() {
     const iconPath = isDev
@@ -605,8 +571,8 @@ function createTray() {
     if (!fs.existsSync(iconPath)) {
         console.warn(`Tray icon not found at ${iconPath}`);
     }
-    tray = new electron_1.Tray(fs.existsSync(iconPath) ? iconPath : path.join(__dirname, '../../assets/icon-fallback.png'));
-    const contextMenu = electron_1.Menu.buildFromTemplate([
+    tray = new Tray(fs.existsSync(iconPath) ? iconPath : path.join(__dirname, '../../assets/icon-fallback.png'));
+    const contextMenu = Menu.buildFromTemplate([
         {
             label: 'Show',
             click: () => {
@@ -653,40 +619,40 @@ function quitApplication() {
         return;
     }
     isQuittingApp = true;
-    electron_1.app.isQuitting = true;
+    app.isQuitting = true;
     if (backendProcess) {
         backendProcess.kill();
         backendProcess = null;
     }
     if (frontendServer) {
         frontendServer.close(() => {
-            electron_1.app.quit();
+            app.quit();
         });
     }
     else {
-        electron_1.app.quit();
+        app.quit();
     }
     setTimeout(() => {
-        electron_1.app.exit(0);
+        app.exit(0);
     }, 1500);
 }
 // IPC handlers
-electron_1.ipcMain.handle('get-auto-start-enabled', () => {
+ipcMain.handle('get-auto-start-enabled', () => {
     if (process.platform === 'win32') {
         return fs.existsSync(autoStartPath);
     }
     else {
         // Linux auto-start logic
-        const linuxAutoStartDir = path.join(electron_1.app.getPath('home'), '.config', 'autostart');
+        const linuxAutoStartDir = path.join(app.getPath('home'), '.config', 'autostart');
         const linuxAutoStartFile = path.join(linuxAutoStartDir, 'boat-mechanic-shop.desktop');
         return fs.existsSync(linuxAutoStartFile);
     }
 });
-electron_1.ipcMain.handle('set-auto-start', (_event, enabled) => {
+ipcMain.handle('set-auto-start', (_event, enabled) => {
     try {
         if (process.platform === 'win32') {
             if (enabled) {
-                const appPath = electron_1.app.getPath('exe');
+                const appPath = app.getPath('exe');
                 // Create shortcut (requires additional module in production)
                 console.log('Auto-start enabled (requires shortcut creation)');
             }
@@ -698,7 +664,7 @@ electron_1.ipcMain.handle('set-auto-start', (_event, enabled) => {
         }
         else {
             // Linux
-            const linuxAutoStartDir = path.join(electron_1.app.getPath('home'), '.config', 'autostart');
+            const linuxAutoStartDir = path.join(app.getPath('home'), '.config', 'autostart');
             const linuxAutoStartFile = path.join(linuxAutoStartDir, 'boat-mechanic-shop.desktop');
             if (!fs.existsSync(linuxAutoStartDir)) {
                 fs.mkdirSync(linuxAutoStartDir, { recursive: true });
@@ -707,7 +673,7 @@ electron_1.ipcMain.handle('set-auto-start', (_event, enabled) => {
                 const desktopContent = `[Desktop Entry]
 Type=Application
 Name=Boat Mechanic Shop
-Exec=${electron_1.app.getPath('exe')}
+Exec=${app.getPath('exe')}
 X-GNOME-Autostart-enabled=true
 `;
                 fs.writeFileSync(linuxAutoStartFile, desktopContent);
@@ -725,10 +691,10 @@ X-GNOME-Autostart-enabled=true
         return false;
     }
 });
-electron_1.app.on('window-all-closed', () => {
+app.on('window-all-closed', () => {
     quitApplication();
 });
-electron_1.app.on('activate', () => {
+app.on('activate', () => {
     if (mainWindow === null) {
         createWindow();
     }
@@ -736,6 +702,6 @@ electron_1.app.on('activate', () => {
         mainWindow.show();
     }
 });
-electron_1.app.on('before-quit', () => {
+app.on('before-quit', () => {
     quitApplication();
 });
