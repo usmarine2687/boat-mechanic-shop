@@ -1,37 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { boatAPI, customerAPI } from '../api';
-
-interface Boat {
-  id: number;
-  registration_number: string;
-  name?: string;
-  make?: string;
-  model?: string;
-  year?: number;
-  owner_id: number;
-}
-
-interface Customer {
-  id: number;
-  name: string;
-}
-
-const emptyForm = {
-  registration_number: '',
-  name: '',
-  make: '',
-  model: '',
-  year: new Date().getFullYear(),
-  owner_id: '',
-};
+import BoatFormModal from '../components/BoatFormModal';
+import type { Boat, Customer } from '../types';
 
 export default function Boats() {
   const [boats, setBoats] = useState<Boat[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [formData, setFormData] = useState(emptyForm);
+  const [editingBoat, setEditingBoat] = useState<Boat | null>(null);
 
   useEffect(() => {
     loadBoats();
@@ -40,10 +17,10 @@ export default function Boats() {
 
   const loadBoats = async () => {
     try {
-      const res = await boatAPI.list();
-      setBoats(res.data);
-    } catch (err) {
-      console.error('Error loading boats:', err);
+      const response = await boatAPI.list();
+      setBoats(response.data);
+    } catch (error) {
+      console.error('Error loading boats:', error);
     } finally {
       setLoading(false);
     }
@@ -51,62 +28,35 @@ export default function Boats() {
 
   const loadCustomers = async () => {
     try {
-      const res = await customerAPI.list();
-      setCustomers(res.data);
-    } catch (err) {
-      console.error('Error loading customers:', err);
-    }
-  };
-
-  const resetForm = () => {
-    setFormData(emptyForm);
-    setEditingId(null);
-  };
-
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-    const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: name === 'year' ? Number(value) : value }));
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const payload = {
-        ...formData,
-        owner_id: Number(formData.owner_id),
-      };
-
-      if (editingId !== null) {
-        await boatAPI.update(editingId, payload);
-      } else {
-        await boatAPI.create(payload);
-      }
-
-      resetForm();
-      setShowForm(false);
-      await loadBoats();
-    } catch (err) {
-      console.error('Error saving boat:', err);
-      alert('Error saving boat');
+      const response = await customerAPI.list();
+      setCustomers(response.data);
+    } catch (error) {
+      console.error('Error loading customers:', error);
     }
   };
 
   const openCreateForm = () => {
-    resetForm();
+    setEditingBoat(null);
     setShowForm(true);
   };
 
   const openEditForm = (boat: Boat) => {
-    setEditingId(boat.id);
-    setFormData({
-      registration_number: boat.registration_number,
-      name: boat.name || '',
-      make: boat.make || '',
-      model: boat.model || '',
-      year: boat.year || new Date().getFullYear(),
-      owner_id: String(boat.owner_id),
-    });
+    setEditingBoat(boat);
     setShowForm(true);
+  };
+
+  const closeForm = () => {
+    setShowForm(false);
+    setEditingBoat(null);
+  };
+
+  const saveBoat = (savedBoat: Boat) => {
+    setBoats(previous => {
+      const existing = previous.some(boat => boat.id === savedBoat.id);
+      return existing
+        ? previous.map(boat => boat.id === savedBoat.id ? savedBoat : boat)
+        : [...previous, savedBoat];
+    });
   };
 
   return (
@@ -117,117 +67,17 @@ export default function Boats() {
           onClick={openCreateForm}
           className="rounded-lg bg-primary px-6 py-2 text-white hover:bg-opacity-90"
         >
-          {showForm ? 'Cancel' : 'Register Boat'}
+          Register Boat
         </button>
       </div>
 
       {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="mb-5 flex items-center justify-between">
-              <h2 className="text-2xl font-bold text-gray-900">{editingId ? 'Edit Boat' : 'Register New Boat'}</h2>
-              <button
-                type="button"
-                onClick={() => { setShowForm(false); resetForm(); }}
-                className="rounded-full border border-gray-300 px-3 py-1 text-sm text-gray-700 hover:border-gray-500"
-              >
-                Close
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-sm font-semibold text-gray-700">Registration number</label>
-                  <input
-                    type="text"
-                    name="registration_number"
-                    placeholder="Registration Number"
-                    value={formData.registration_number}
-                    onChange={handleInputChange}
-                    required
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-semibold text-gray-700">Boat name</label>
-                  <input
-                    type="text"
-                    name="name"
-                    placeholder="Boat Name"
-                    value={formData.name}
-                    onChange={handleInputChange}
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-semibold text-gray-700">Make</label>
-                  <input
-                    type="text"
-                    name="make"
-                    placeholder="Make"
-                    value={formData.make}
-                    onChange={handleInputChange}
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-semibold text-gray-700">Model</label>
-                  <input
-                    type="text"
-                    name="model"
-                    placeholder="Model"
-                    value={formData.model}
-                    onChange={handleInputChange}
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-semibold text-gray-700">Year</label>
-                  <input
-                    type="number"
-                    name="year"
-                    placeholder="Year"
-                    value={formData.year}
-                    onChange={handleInputChange}
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-semibold text-gray-700">Customer</label>
-                  <select
-                    name="owner_id"
-                    value={formData.owner_id}
-                    onChange={handleInputChange}
-                    required
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
-                  >
-                    <option value="">Select Customer</option>
-                    {customers.map(c => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => { setShowForm(false); resetForm(); }}
-                  className="rounded-lg border border-gray-300 px-4 py-2 text-gray-700 hover:border-gray-500"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-lg bg-primary px-5 py-2 font-semibold text-white hover:bg-opacity-90"
-                >
-                  {editingId ? 'Save Boat' : 'Register Boat'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <BoatFormModal
+          boat={editingBoat}
+          customers={customers}
+          onClose={closeForm}
+          onSaved={saveBoat}
+        />
       )}
 
       <div className="overflow-hidden rounded-lg bg-white shadow-lg">
@@ -241,7 +91,10 @@ export default function Boats() {
               <tr>
                 <th className="px-6 py-3 text-left">Registration</th>
                 <th className="px-6 py-3 text-left">Name</th>
+                <th className="px-6 py-3 text-left">Type</th>
                 <th className="px-6 py-3 text-left">Make/Model</th>
+                <th className="px-6 py-3 text-left">Colors</th>
+                <th className="px-6 py-3 text-left">Customer</th>
                 <th className="px-6 py-3 text-left">Year</th>
                 <th className="px-6 py-3 text-left">Actions</th>
               </tr>
@@ -251,7 +104,14 @@ export default function Boats() {
                 <tr key={boat.id} className="hover:bg-gray-50">
                   <td className="px-6 py-3 font-semibold">{boat.registration_number}</td>
                   <td className="px-6 py-3">{boat.name || '-'}</td>
-                  <td className="px-6 py-3">{boat.make && boat.model ? `${boat.make} ${boat.model}` : '-'}</td>
+                  <td className="px-6 py-3">{boat.boat_type || '-'}</td>
+                  <td className="px-6 py-3">{[boat.make, boat.model].filter(Boolean).join(' ') || '-'}</td>
+                  <td className="px-6 py-3">
+                    {[boat.primary_color, boat.secondary_color].filter(Boolean).join(' / ') || '-'}
+                  </td>
+                  <td className="px-6 py-3">
+                    {customers.find(customer => customer.id === boat.owner_id)?.name || 'No customer (sold)'}
+                  </td>
                   <td className="px-6 py-3">{boat.year || '-'}</td>
                   <td className="px-6 py-3">
                     <button

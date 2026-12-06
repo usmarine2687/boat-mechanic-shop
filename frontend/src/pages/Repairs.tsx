@@ -1,26 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { repairAPI, boatAPI, customerAPI, engineAPI } from '../api';
-import { useNavigate, useParams } from 'react-router-dom';
+import axios from 'axios';
+import { mechanicAPI, repairAPI } from '../api';
+import { useNavigate } from 'react-router-dom';
+import type { Mechanic, Repair, RepairCreate } from '../types';
 
-interface RepairJob {
-  id: number;
-  job_number: string;
-  boat_id: number;
-  customer_id: number;
-  status: string;
-  mechanic_name?: string | null;
-  description: string;
-  total: number;
-  created_at: string;
-  boat?: {
-    id: number;
-    name: string;
-  };
-  customer?: {
-    id: number;
-    name: string;
-  };
-}
+type RepairQuickUpdate = Pick<Partial<RepairCreate>, 'status' | 'mechanic_name'>;
 
 const STATUSES = [
   { label: 'Open', value: 'OPEN' },
@@ -33,15 +17,59 @@ const STATUSES = [
   { label: 'Complete', value: 'COMPLETE' },
 ];
 
+function formatRepairDate(value?: string | null): string {
+  return value ? new Date(value).toLocaleDateString() : 'Not recorded';
+}
+
+async function getInvoiceErrorMessage(error: unknown): Promise<string> {
+  if (!axios.isAxiosError(error)) {
+    return error instanceof Error ? error.message : String(error);
+  }
+
+  if (!error.response) {
+    return `Could not connect to the repair server: ${error.message}`;
+  }
+
+  const data: unknown = error.response.data;
+  let detail = error.message;
+  if (data instanceof Blob) {
+    const body = await data.text();
+    if (body.trim()) {
+      try {
+        const parsed: unknown = JSON.parse(body);
+        detail = typeof parsed === 'object' && parsed !== null && 'detail' in parsed
+          ? String(parsed.detail)
+          : body;
+      } catch {
+        detail = body;
+      }
+    }
+  } else if (typeof data === 'string') {
+    detail = data;
+  } else if (typeof data === 'object' && data !== null && 'detail' in data) {
+    detail = String(data.detail);
+  }
+
+  return `Invoice request failed (HTTP ${error.response.status}): ${detail.slice(0, 500)}`;
+}
+
 export default function Repairs() {
-  const [repairs, setRepairs] = useState<RepairJob[]>([]);
-  const [filteredRepairs, setFilteredRepairs] = useState<RepairJob[]>([]);
+  const [repairs, setRepairs] = useState<Repair[]>([]);
+  const [filteredRepairs, setFilteredRepairs] = useState<Repair[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedStatuses, setSelectedStatuses] = useState<Set<string>>(new Set());
+  const [mechanics, setMechanics] = useState<Mechanic[]>([]);
+  const [mechanicLoadError, setMechanicLoadError] = useState<string | null>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
     loadRepairs();
+    mechanicAPI.list()
+      .then(response => setMechanics(response.data))
+      .catch(error => {
+        console.error('Error loading mechanics:', error);
+        setMechanicLoadError(`Unable to load mechanic pay rates. ${error instanceof Error ? error.message : String(error)}`);
+      });
   }, []);
 
   useEffect(() => {
@@ -67,7 +95,11 @@ export default function Repairs() {
 
   const handleGenerateInvoice = async (repairId: number, jobNumber: string) => {
     try {
-      const response = await repairAPI.generateInvoice(repairId);
+      const shopInfo = await window.appConfig?.getShopInfo?.();
+      if (!shopInfo) {
+        throw new Error('Shop information is unavailable. Save it using the Shop button before generating an invoice.');
+      }
+      const response = await repairAPI.generateInvoice(repairId, shopInfo);
       const url = window.URL.createObjectURL(response.data);
       const link = document.createElement('a');
       link.href = url;
@@ -78,7 +110,7 @@ export default function Repairs() {
       window.URL.revokeObjectURL(url);
     } catch (err) {
       console.error('Error generating invoice:', err);
-      alert('Error generating invoice');
+      alert(`Error generating invoice: ${await getInvoiceErrorMessage(err)}`);
     }
   };
 
@@ -97,7 +129,7 @@ export default function Repairs() {
     }
   };
 
-  const updateRepairQuick = async (repairId: number, patch: Partial<RepairJob>) => {
+  const updateRepairQuick = async (repairId: number, patch: RepairQuickUpdate) => {
     try {
       const response = await repairAPI.update(repairId, patch);
       setRepairs(prev => prev.map(repair => repair.id === repairId ? { ...repair, ...response.data, ...patch } : repair));
@@ -109,15 +141,26 @@ export default function Repairs() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap justify-between items-center gap-3">
         <h1 className="text-4xl font-bold text-primary">Repair Jobs</h1>
-        <button
-          onClick={() => navigate('/repairs/new')}
-          className="bg-primary text-white px-6 py-2 rounded-lg hover:bg-opacity-90"
-        >
-          Create Repair
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => navigate('/repairs/intake')}
+            className="bg-secondary text-white px-6 py-2 rounded-lg hover:bg-opacity-90"
+          >
+            Print Intake Sheet
+          </button>
+          <button
+            onClick={() => navigate('/repairs/new')}
+            className="bg-primary text-white px-6 py-2 rounded-lg hover:bg-opacity-90"
+          >
+            Create Repair
+          </button>
+        </div>
       </div>
+      {mechanicLoadError && (
+        <p className="rounded-lg bg-red-950 p-3 text-red-200" role="alert">{mechanicLoadError}</p>
+      )}
 
       {/* Status Filter */}
       <div className="bg-white rounded-lg shadow-lg p-4">
@@ -190,14 +233,13 @@ export default function Repairs() {
               {filteredRepairs.map(repair => (
                 <tr key={repair.id} className="hover:bg-gray-50">
                   <td className="px-6 py-3 font-semibold">{repair.customer?.name || 'Unknown'}</td>
-                  <td className="px-6 py-3">{repair.boat?.name || 'Unknown'}</td>
-                  <td className="px-6 py-3 max-w-md truncate text-gray-700">{repair.description}</td>
+                  <td className="px-6 py-3">{repair.boat?.make || '-'}</td>
+                  <td className="px-6 py-3 max-w-md truncate text-gray-200">{repair.description}</td>
                   <td className="px-6 py-3">
                     <select
                       value={repair.status || 'OPEN'}
                       onChange={async (event) => {
                         const nextStatus = event.target.value;
-                        setRepairs(prev => prev.map(item => item.id === repair.id ? { ...item, status: nextStatus } : item));
                         await updateRepairQuick(repair.id, { status: nextStatus });
                       }}
                       className="w-full rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800"
@@ -206,6 +248,12 @@ export default function Repairs() {
                         <option key={status.value} value={status.value}>{status.label}</option>
                       ))}
                     </select>
+                    <div className="mt-1 text-xs text-gray-300">
+                      <p>Added: {formatRepairDate(repair.created_at)}</p>
+                      {repair.payment_ready_at && (
+                        <p>Awaiting payment: {formatRepairDate(repair.payment_ready_at)}</p>
+                      )}
+                    </div>
                   </td>
                   <td className="px-6 py-3">
                     <input
@@ -222,6 +270,7 @@ export default function Repairs() {
                       }}
                       className="w-32 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm text-gray-800"
                       placeholder="Mechanic"
+                      list="repair-mechanic-options"
                     />
                   </td>
                   <td className="px-6 py-3 font-semibold">${repair.total.toFixed(2)}</td>
@@ -245,6 +294,9 @@ export default function Repairs() {
             </tbody>
           </table>
         )}
+        <datalist id="repair-mechanic-options">
+          {mechanics.map(mechanic => <option key={mechanic.id} value={mechanic.name} />)}
+        </datalist>
       </div>
     </div>
   );

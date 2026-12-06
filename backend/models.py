@@ -67,10 +67,13 @@ class Boat(Base):
     id = Column(Integer, primary_key=True, index=True)
     registration_number = Column(String, index=True, unique=True, nullable=False)
     name = Column(String, nullable=True)
+    boat_type = Column(String, nullable=True)
     make = Column(String, nullable=True)
     model = Column(String, nullable=True)
+    primary_color = Column(String, nullable=True)
+    secondary_color = Column(String, nullable=True)
     year = Column(Integer, nullable=True)
-    owner_id = Column(Integer, ForeignKey('customers.id'), nullable=False)
+    owner_id = Column(Integer, ForeignKey('customers.id'), nullable=True)
     purchase_date = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     
@@ -143,6 +146,15 @@ class InventoryMovement(Base):
     part = relationship("Part", back_populates="inventory_movements")
 
 
+class Mechanic(Base):
+    __tablename__ = "mechanics"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, unique=True, nullable=False)
+    pay_rate = Column(Float, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class Repair(Base):
     __tablename__ = "repairs"
     
@@ -154,6 +166,7 @@ class Repair(Base):
     description = Column(Text, nullable=False)
     status = Column(Enum(RepairStatus), default=RepairStatus.OPEN)
     mechanic_name = Column(String, nullable=True)
+    mechanic_pay_rate = Column(Float, nullable=True)
     labor_hours = Column(Float, nullable=True)
     labor_rate = Column(Float, nullable=True)  # Hourly rate
     parts_subtotal = Column(Float, default=0.0)
@@ -163,6 +176,7 @@ class Repair(Base):
     total = Column(Float, default=0.0)
     notes = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+    payment_ready_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
     invoiced_at = Column(DateTime, nullable=True)
     

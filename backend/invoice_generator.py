@@ -10,6 +10,7 @@ from reportlab.lib import colors
 from io import BytesIO
 from datetime import datetime
 from reportlab.pdfgen import canvas
+from xml.sax.saxutils import escape
 
 
 def generate_repair_invoice_pdf(repair_data: dict) -> BytesIO:
@@ -38,12 +39,22 @@ def generate_repair_invoice_pdf(repair_data: dict) -> BytesIO:
     title_style = ParagraphStyle(
         'CustomTitle',
         parent=styles['Heading1'],
-        fontSize=24,
+        fontSize=18,
         textColor=dark_blue,
-        spaceAfter=6,
+        spaceAfter=2,
         alignment=TA_CENTER
     )
     
+    shop_info_style = ParagraphStyle(
+        'ShopInfo',
+        parent=styles['Normal'],
+        fontSize=8,
+        leading=10,
+        textColor=colors.darkgrey,
+        spaceAfter=3,
+        alignment=TA_CENTER
+    )
+
     heading_style = ParagraphStyle(
         'CustomHeading',
         parent=styles['Heading2'],
@@ -64,9 +75,18 @@ def generate_repair_invoice_pdf(repair_data: dict) -> BytesIO:
     elements = []
     
     # Header
-    elements.append(Paragraph("BOAT MECHANIC SHOP", title_style))
+    shop = repair_data.get('shop', {})
+    shop_name = escape(str(shop.get('name') or 'Boat Mechanic Shop'))
+    shop_contact = [escape(str(shop.get('address') or '').strip())]
+    if shop.get('phone'):
+        shop_contact.append(f"Phone: {escape(str(shop['phone']).strip())}")
+    if shop.get('email'):
+        shop_contact.append(f"Email: {escape(str(shop['email']).strip())}")
+    elements.append(Paragraph(shop_name, title_style))
+    if any(shop_contact):
+        elements.append(Paragraph(" &nbsp;|&nbsp; ".join(value for value in shop_contact if value), shop_info_style))
     elements.append(Paragraph("Repair Invoice", heading_style))
-    elements.append(Spacer(1, 0.2*inch))
+    elements.append(Spacer(1, 0.12*inch))
     
     # Invoice details
     repair = repair_data['repair']

@@ -1,15 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { partAPI } from '../api';
-
-interface Part {
-  id: number;
-  part_number: string;
-  name: string;
-  category?: string;
-  unit_cost: number;
-  selling_price: number;
-  quantity_in_stock: number;
-}
+import type { Part } from '../types';
 
 export default function Parts() {
   const [parts, setParts] = useState<Part[]>([]);
@@ -18,7 +9,6 @@ export default function Parts() {
   const [formData, setFormData] = useState({
     part_number: '',
     name: '',
-    category: '',
     unit_cost: '',
     selling_price: '',
     quantity_in_stock: '0',
@@ -50,15 +40,14 @@ export default function Parts() {
     try {
       await partAPI.create({
         ...formData,
-        unit_cost: parseFloat(formData.unit_cost as any),
-        selling_price: parseFloat(formData.selling_price as any),
-        quantity_in_stock: parseInt(formData.quantity_in_stock as any),
-        reorder_level: parseInt(formData.reorder_level as any),
+        unit_cost: parseFloat(formData.unit_cost),
+        selling_price: parseFloat(formData.selling_price),
+        quantity_in_stock: parseInt(formData.quantity_in_stock, 10),
+        reorder_level: parseInt(formData.reorder_level, 10),
       });
       setFormData({
         part_number: '',
         name: '',
-        category: '',
         unit_cost: '',
         selling_price: '',
         quantity_in_stock: '0',
@@ -107,18 +96,6 @@ export default function Parts() {
                 required
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg"
               />
-              <select
-                name="category"
-                value={formData.category}
-                onChange={handleInputChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              >
-                <option value="">Select Category</option>
-                <option>Engine</option>
-                <option>Electrical</option>
-                <option>Steering</option>
-                <option>Other</option>
-              </select>
               <input
                 type="number"
                 step="0.01"
@@ -139,22 +116,32 @@ export default function Parts() {
                 required
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg"
               />
-              <input
-                type="number"
-                name="quantity_in_stock"
-                placeholder="Quantity in Stock"
-                value={formData.quantity_in_stock}
-                onChange={handleInputChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-              <input
-                type="number"
-                name="reorder_level"
-                placeholder="Reorder Level"
-                value={formData.reorder_level}
-                onChange={handleInputChange}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
+              <div>
+                <label htmlFor="quantity_in_stock" className="mb-1 block text-sm font-semibold">
+                  Quantity in Stock
+                </label>
+                <input
+                  type="number"
+                  id="quantity_in_stock"
+                  name="quantity_in_stock"
+                  value={formData.quantity_in_stock}
+                  onChange={handleInputChange}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label htmlFor="reorder_level" className="mb-1 block text-sm font-semibold">
+                  Reorder Level
+                </label>
+                <input
+                  type="number"
+                  id="reorder_level"
+                  name="reorder_level"
+                  value={formData.reorder_level}
+                  onChange={handleInputChange}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                />
+              </div>
             </div>
             <button
               type="submit"
@@ -180,7 +167,7 @@ export default function Parts() {
                 <th className="px-6 py-3 text-left">Category</th>
                 <th className="px-6 py-3 text-left">Unit Cost</th>
                 <th className="px-6 py-3 text-left">Selling Price</th>
-                <th className="px-6 py-3 text-center">Stock</th>
+                <th className="px-6 py-3 text-center">Stock Level</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200">

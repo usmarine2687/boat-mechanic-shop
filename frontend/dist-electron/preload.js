@@ -6,9 +6,18 @@ electron_1.contextBridge.exposeInMainWorld('electron', {
     setAutoStart: (enabled) => electron_1.ipcRenderer.invoke('set-auto-start', enabled),
 });
 electron_1.contextBridge.exposeInMainWorld('appConfig', {
-    getBusinessName: () => electron_1.ipcRenderer.invoke('get-business-name'),
-    isBusinessNameConfigured: () => electron_1.ipcRenderer.invoke('is-business-name-configured'),
-    setBusinessName: (businessName) => electron_1.ipcRenderer.invoke('set-business-name', businessName),
+    getShopInfo: () => electron_1.ipcRenderer.invoke('get-shop-info'),
+    isShopInfoConfigured: () => electron_1.ipcRenderer.invoke('is-shop-info-configured'),
+    setShopInfo: (shopInfo) => electron_1.ipcRenderer.invoke('set-shop-info', shopInfo),
+});
+electron_1.contextBridge.exposeInMainWorld('appUpdates', {
+    getState: () => electron_1.ipcRenderer.invoke('get-update-state'),
+    downloadAndInstall: () => electron_1.ipcRenderer.invoke('download-app-update'),
+    onStateChanged: (callback) => {
+        const listener = (_event, state) => callback(state);
+        electron_1.ipcRenderer.on('update-state-changed', listener);
+        return () => electron_1.ipcRenderer.removeListener('update-state-changed', listener);
+    },
 });
 electron_1.contextBridge.exposeInMainWorld('windowControls', {
     minimize: () => electron_1.ipcRenderer.invoke('minimize-window'),

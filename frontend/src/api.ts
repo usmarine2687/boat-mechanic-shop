@@ -1,4 +1,19 @@
 import axios from 'axios';
+import type {
+  Boat,
+  BoatCreate,
+  Customer,
+  CustomerCreate,
+  Engine,
+  EngineCreate,
+  Mechanic,
+  MechanicCreate,
+  Part,
+  PartCreate,
+  Repair,
+  RepairCreate,
+  ShopInfo,
+} from './types';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
 
@@ -37,49 +52,64 @@ api.interceptors.response.use(
 
 // Customers
 export const customerAPI = {
-  create: (data: any) => api.post('/customers', data),
-  get: (id: number) => api.get(`/customers/${id}`),
+  create: (data: CustomerCreate) => api.post<Customer>('/customers', data),
+  get: (id: number) => api.get<Customer>(`/customers/${id}`),
   list: (skip: number = 0, limit: number = 100) => 
-    api.get('/customers', { params: { skip, limit } }),
-  update: (id: number, data: any) => api.put(`/customers/${id}`, data),
+    api.get<Customer[]>('/customers', { params: { skip, limit } }),
+  update: (id: number, data: Partial<CustomerCreate>) => api.put<Customer>(`/customers/${id}`, data),
 };
 
 // Boats
 export const boatAPI = {
-  create: (data: any) => api.post('/boats', data),
-  get: (id: number) => api.get(`/boats/${id}`),
+  create: (data: BoatCreate) => api.post<Boat>('/boats', data),
+  get: (id: number) => api.get<Boat>(`/boats/${id}`),
   list: (skip: number = 0, limit: number = 100) => 
-    api.get('/boats', { params: { skip, limit } }),
-  update: (id: number, data: any) => api.put(`/boats/${id}`, data),
+    api.get<Boat[]>('/boats', { params: { skip, limit } }),
+  update: (id: number, data: Partial<BoatCreate>) => api.put<Boat>(`/boats/${id}`, data),
 };
 
 // Engines
 export const engineAPI = {
-  create: (data: any) => api.post('/engines', data),
-  get: (id: number) => api.get(`/engines/${id}`),
+  create: (data: EngineCreate) => api.post<Engine>('/engines', data),
+  get: (id: number) => api.get<Engine>(`/engines/${id}`),
   list: (skip: number = 0, limit: number = 100) => 
-    api.get('/engines', { params: { skip, limit } }),
-  update: (id: number, data: any) => api.put(`/engines/${id}`, data),
-  recordMovement: (data: any) => api.post('/engine-movements', data),
+    api.get<Engine[]>('/engines', { params: { skip, limit } }),
+  update: (id: number, data: Partial<EngineCreate>) => api.put<Engine>(`/engines/${id}`, data),
+  recordMovement: (data: { engine_id: number; from_boat_id?: number | null; to_boat_id?: number | null; movement_type: string; notes?: string | null }) =>
+    api.post('/engine-movements', data),
 };
 
 // Parts
 export const partAPI = {
-  create: (data: any) => api.post('/parts', data),
-  get: (id: number) => api.get(`/parts/${id}`),
+  create: (data: PartCreate) => api.post<Part>('/parts', data),
+  get: (id: number) => api.get<Part>(`/parts/${id}`),
   list: (skip: number = 0, limit: number = 100) => 
-    api.get('/parts', { params: { skip, limit } }),
-  update: (id: number, data: any) => api.put(`/parts/${id}`, data),
+    api.get<Part[]>('/parts', { params: { skip, limit } }),
+  update: (id: number, data: Partial<PartCreate>) => api.put<Part>(`/parts/${id}`, data),
+};
+
+// Mechanics
+export const mechanicAPI = {
+  create: (data: MechanicCreate) => api.post<Mechanic>('/mechanics', data),
+  list: (skip: number = 0, limit: number = 100) =>
+    api.get<Mechanic[]>('/mechanics', { params: { skip, limit } }),
+  update: (id: number, data: Pick<MechanicCreate, 'pay_rate'>) => api.put<Mechanic>(`/mechanics/${id}`, data),
 };
 
 // Repairs
 export const repairAPI = {
-  create: (data: any) => api.post('/repairs', data),
-  get: (id: number) => api.get(`/repairs/${id}`),
+  create: (data: RepairCreate) => api.post<Repair>('/repairs', data),
+  get: (id: number) => api.get<Repair>(`/repairs/${id}`),
   list: (skip: number = 0, limit: number = 100) => 
-    api.get('/repairs', { params: { skip, limit } }),
-  update: (id: number, data: any) => api.put(`/repairs/${id}`, data),
-  generateInvoice: (id: number) => api.get(`/repairs/${id}/invoice`, {
+    api.get<Repair[]>('/repairs', { params: { skip, limit } }),
+  update: (id: number, data: Partial<RepairCreate>) => api.put<Repair>(`/repairs/${id}`, data),
+  generateInvoice: (id: number, shopInfo: ShopInfo) => api.get(`/repairs/${id}/invoice`, {
+    params: {
+      shop_name: shopInfo.name,
+      shop_address: shopInfo.address,
+      shop_phone: shopInfo.phone,
+      shop_email: shopInfo.email,
+    },
     responseType: 'blob',
   }),
 };

@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { repairAPI, boatAPI, customerAPI, engineAPI, partAPI } from '../api';
+import React, { useState, useEffect, useCallback } from 'react';
+import { repairAPI, boatAPI, customerAPI, engineAPI, mechanicAPI, partAPI } from '../api';
 import { useNavigate, useParams } from 'react-router-dom';
+import type { Boat, Customer, Engine, Mechanic, Part } from '../types';
+import BoatFormModal from '../components/BoatFormModal';
 
 interface RepairPart {
   part_id: number;
@@ -15,17 +17,26 @@ const LABOR_RATES: { [key: string]: number } = {
   'OUTBOARD': 100,
 };
 
+function formatTicketDate(value?: string | null): string {
+  return value ? new Date(value).toLocaleDateString() : 'Not recorded';
+}
+
 export default function RepairForm() {
   const { id } = useParams();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   
-  const [customers, setCustomers] = useState<any[]>([]);
-  const [boats, setBoats] = useState<any[]>([]);
-  const [engines, setEngines] = useState<any[]>([]);
-  const [parts, setParts] = useState<any[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [boats, setBoats] = useState<Boat[]>([]);
+  const [engines, setEngines] = useState<Engine[]>([]);
+  const [mechanics, setMechanics] = useState<Mechanic[]>([]);
+  const [parts, setParts] = useState<Part[]>([]);
   const [selectedParts, setSelectedParts] = useState<RepairPart[]>([]);
+  const [ticketDates, setTicketDates] = useState<{ createdAt: string | null; paymentReadyAt: string | null }>({
+    createdAt: null,
+    paymentReadyAt: null,
+  });
   
   const [formData, setFormData] = useState({
     customer_id: '',
@@ -47,89 +58,78 @@ export default function RepairForm() {
   const [showPartModal, setShowPartModal] = useState(false);
 
   const [newCustomer, setNewCustomer] = useState({ name: '', type: 'INDIVIDUAL', phone: '' });
-  const [newBoat, setNewBoat] = useState({ name: '', registration_number: '', owner_id: '', make: '', model: '', year: new Date().getFullYear() });
   const [newEngine, setNewEngine] = useState({ serial_number: '', engine_type: 'INBOARD', make: '', model: '', horsepower: '', current_boat_id: '' });
   const [newPart, setNewPart] = useState({ 
     part_number: '', 
     name: '', 
     description: '', 
-    category: '', 
     unit_cost: '', 
     selling_price: '',
     quantity_in_stock: '0'
   });
 
-  useEffect(() => {
-    const loadData = async () => {
-      try {
-        setError(null);
-        await loadReferenceData();
-        if (id) {
-          await loadRepair();
-        }
-      } catch (err: any) {
-        const errorMsg = err?.message || 'Failed to load form data';
-        setError(errorMsg);
-        console.error('Error loading form:', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    loadData();
-  }, [id]);
-
-  const loadReferenceData = async () => {
+  const loadReferenceData = useCallback(async () => {
     try {
       console.log('Loading reference data...');
-      const [customersRes, boatsRes, enginesRes, partsRes] = await Promise.all([
-        customerAPI.list().catch(err => {
+      const [customersRes, boatsRes, enginesRes, mechanicsRes, partsRes] = await Promise.all([
+        customerAPI.list().catch((err: unknown) => {
           console.error('Failed to load customers:', err);
-          throw new Error(`Failed to load customers: ${err.message || err}`);
+          throw new Error(`Failed to load customers: ${err instanceof Error ? err.message : String(err)}`);
         }),
-        boatAPI.list().catch(err => {
+        boatAPI.list().catch((err: unknown) => {
           console.error('Failed to load boats:', err);
-          throw new Error(`Failed to load boats: ${err.message || err}`);
+          throw new Error(`Failed to load boats: ${err instanceof Error ? err.message : String(err)}`);
         }),
-        engineAPI.list().catch(err => {
+        engineAPI.list().catch((err: unknown) => {
           console.error('Failed to load engines:', err);
-          throw new Error(`Failed to load engines: ${err.message || err}`);
+          throw new Error(`Failed to load engines: ${err instanceof Error ? err.message : String(err)}`);
         }),
-        partAPI.list().catch(err => {
+        mechanicAPI.list().catch((err: unknown) => {
+          console.error('Failed to load mechanics:', err);
+          throw new Error(`Failed to load mechanics: ${err instanceof Error ? err.message : String(err)}`);
+        }),
+        partAPI.list().catch((err: unknown) => {
           console.error('Failed to load parts:', err);
-          throw new Error(`Failed to load parts: ${err.message || err}`);
+          throw new Error(`Failed to load parts: ${err instanceof Error ? err.message : String(err)}`);
         }),
       ]);
       console.log('Successfully loaded reference data');
       setCustomers(customersRes.data);
       setBoats(boatsRes.data);
       setEngines(enginesRes.data);
+      setMechanics(mechanicsRes.data);
       setParts(partsRes.data);
     } catch (err) {
       console.error('Error loading reference data:', err);
       throw err;
     }
-  };
+  }, []);
 
-  const loadRepair = async () => {
+  const loadRepair = useCallback(async () => {
+    if (!id) return;
     try {
-      const res = await repairAPI.get(parseInt(id!));
+      const res = await repairAPI.get(parseInt(id, 10));
       const repair = res.data;
       setFormData({
-        customer_id: repair.customer_id,
-        boat_id: repair.boat_id,
-        engine_id: repair.engine_id || '',
+        customer_id: String(repair.customer_id),
+        boat_id: String(repair.boat_id),
+        engine_id: repair.engine_id ? String(repair.engine_id) : '',
         description: repair.description,
         status: repair.status,
         mechanic_name: repair.mechanic_name || '',
-        labor_hours: repair.labor_hours || '',
-        labor_rate: repair.labor_rate || '',
-        tax_rate: repair.tax_rate,
+        labor_hours: repair.labor_hours ? String(repair.labor_hours) : '',
+        labor_rate: repair.labor_rate ? String(repair.labor_rate) : '',
+        tax_rate: String(repair.tax_rate),
         notes: repair.notes || '',
+      });
+      setTicketDates({
+        createdAt: repair.created_at,
+        paymentReadyAt: repair.payment_ready_at || null,
       });
       
       // Map parts to selected parts
       if (repair.parts && repair.parts.length > 0) {
-        const selected = repair.parts.map((part: any) => ({
+        const selected = repair.parts.map(part => ({
           part_id: part.id,
           quantity: 1,
           unit_price: part.selling_price,
@@ -140,7 +140,26 @@ export default function RepairForm() {
       console.error('Error loading repair:', err);
       throw err;
     }
-  };
+  }, [id]);
+
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        setError(null);
+        await loadReferenceData();
+        if (id) {
+          await loadRepair();
+        }
+      } catch (err: unknown) {
+        const errorMsg = err instanceof Error ? err.message : 'Failed to load form data';
+        setError(errorMsg);
+        console.error('Error loading form:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+    loadData();
+  }, [id, loadReferenceData, loadRepair]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
@@ -164,7 +183,7 @@ export default function RepairForm() {
 
       const res = await customerAPI.create(customerPayload);
       setCustomers([...customers, res.data]);
-      setFormData(prev => ({ ...prev, customer_id: res.data.id }));
+      setFormData(prev => ({ ...prev, customer_id: String(res.data.id) }));
       setNewCustomer({ name: '', type: 'INDIVIDUAL', phone: '' });
       setShowCustomerModal(false);
     } catch (err) {
@@ -172,26 +191,23 @@ export default function RepairForm() {
     }
   };
 
-  const createBoat = async (ownerIdOverride?: string) => {
-    try {
-      const ownerId = ownerIdOverride || newBoat.owner_id || formData.customer_id;
-      const normalizedOwnerId = ownerId ? Number(ownerId) : null;
-      if (!normalizedOwnerId) {
-        alert('Please select a customer before creating a boat.');
-        return;
-      }
+  const handleBoatSaved = (savedBoat: Boat) => {
+    setBoats(previous => {
+      const exists = previous.some(boat => boat.id === savedBoat.id);
+      return exists
+        ? previous.map(boat => boat.id === savedBoat.id ? savedBoat : boat)
+        : [...previous, savedBoat];
+    });
+    setFormData(previous => ({ ...previous, boat_id: String(savedBoat.id) }));
+  };
 
-      const res = await boatAPI.create({
-        ...newBoat,
-        owner_id: normalizedOwnerId,
-      });
-      setBoats([...boats, res.data]);
-      setFormData(prev => ({ ...prev, boat_id: res.data.id }));
-      setNewBoat({ name: '', registration_number: '', owner_id: '', make: '', model: '', year: new Date().getFullYear() });
-      setShowBoatModal(false);
-    } catch (err) {
-      alert('Error creating boat');
-    }
+  const handleEngineChanged = (changedEngine: Engine) => {
+    setEngines(previous => {
+      const exists = previous.some(engine => engine.id === changedEngine.id);
+      return exists
+        ? previous.map(engine => engine.id === changedEngine.id ? changedEngine : engine)
+        : [...previous, changedEngine];
+    });
   };
 
   const createEngine = async () => {
@@ -206,7 +222,7 @@ export default function RepairForm() {
       setEngines([...engines, res.data]);
       setFormData(prev => ({ 
         ...prev, 
-        engine_id: res.data.id,
+        engine_id: String(res.data.id),
         labor_rate: String(LABOR_RATES[res.data.engine_type] || 100)
       }));
       setNewEngine({ serial_number: '', engine_type: 'INBOARD', make: '', model: '', horsepower: '', current_boat_id: '' });
@@ -222,7 +238,6 @@ export default function RepairForm() {
         part_number: newPart.part_number,
         name: newPart.name,
         description: newPart.description,
-        category: newPart.category,
         unit_cost: parseFloat(newPart.unit_cost),
         selling_price: parseFloat(newPart.selling_price),
         quantity_in_stock: parseInt(newPart.quantity_in_stock),
@@ -230,7 +245,7 @@ export default function RepairForm() {
       });
       setParts([...parts, res.data]);
       addPart(String(res.data.id));
-      setNewPart({ part_number: '', name: '', description: '', category: '', unit_cost: '', selling_price: '', quantity_in_stock: '0' });
+      setNewPart({ part_number: '', name: '', description: '', unit_cost: '', selling_price: '', quantity_in_stock: '0' });
       setShowPartModal(false);
     } catch (err) {
       console.error('Error creating part:', err);
@@ -280,18 +295,18 @@ export default function RepairForm() {
     try {
       const repairData = {
         ...formData,
-        customer_id: parseInt(formData.customer_id as any),
-        boat_id: parseInt(formData.boat_id as any),
-        engine_id: formData.engine_id ? parseInt(formData.engine_id as any) : null,
+        customer_id: parseInt(formData.customer_id, 10),
+        boat_id: parseInt(formData.boat_id, 10),
+        engine_id: formData.engine_id ? parseInt(formData.engine_id, 10) : null,
         mechanic_name: formData.mechanic_name || null,
-        labor_hours: formData.labor_hours ? parseFloat(formData.labor_hours as any) : null,
-        labor_rate: formData.labor_rate ? parseFloat(formData.labor_rate as any) : null,
-        tax_rate: parseFloat(formData.tax_rate as any),
+        labor_hours: formData.labor_hours ? parseFloat(formData.labor_hours) : null,
+        labor_rate: formData.labor_rate ? parseFloat(formData.labor_rate) : null,
+        tax_rate: parseFloat(formData.tax_rate),
         parts: selectedParts,
       };
 
       if (id) {
-        await repairAPI.update(parseInt(id), repairData);
+        await repairAPI.update(parseInt(id, 10), repairData);
       } else {
         await repairAPI.create(repairData);
       }
@@ -304,7 +319,10 @@ export default function RepairForm() {
   };
 
   const totals = calculateTotals();
-  const filteredBoats = boats.filter(b => b.owner_id === parseInt(formData.customer_id || '0'));
+  const filteredBoats = boats.filter(b => b.owner_id === parseInt(formData.customer_id || '0') || b.owner_id == null);
+  const selectedMechanic = mechanics.find(mechanic =>
+    mechanic.name.toLowerCase() === formData.mechanic_name.trim().toLowerCase()
+  );
 
   if (loading) {
     return (
@@ -381,9 +399,14 @@ export default function RepairForm() {
                   className="flex-1 px-3 py-2 border border-gray-300 rounded-lg"
                 >
                   <option value="">Select Boat</option>
-                  {filteredBoats.map(b => (
-                    <option key={b.id} value={b.id}>{b.registration_number} - {b.name}</option>
-                  ))}
+                  {filteredBoats.map(b => {
+                    const boatDetails = [
+                      b.registration_number,
+                      [b.make, b.model].filter(Boolean).join(' '),
+                      [b.primary_color, b.secondary_color].filter(Boolean).join(' / '),
+                    ].filter(Boolean);
+                    return <option key={b.id} value={b.id}>{boatDetails.join(' - ')}</option>;
+                  })}
                 </select>
                 <button
                   type="button"
@@ -408,7 +431,9 @@ export default function RepairForm() {
                 >
                   <option value="">No Engine</option>
                   {engines.map(e => (
-                    <option key={e.id} value={e.id}>{e.serial_number} - {e.engine_type}</option>
+                    <option key={e.id} value={e.id}>
+                      {[e.make || 'Unknown make', e.horsepower ? `${e.horsepower} HP` : 'HP not listed', e.engine_type].join(' - ')}
+                    </option>
                   ))}
                 </select>
                 <button
@@ -449,9 +474,30 @@ export default function RepairForm() {
                 value={formData.mechanic_name}
                 onChange={handleInputChange}
                 placeholder="Mechanic name"
+                list="mechanic-name-options"
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg"
               />
+              <datalist id="mechanic-name-options">
+                {mechanics.map(mechanic => <option key={mechanic.id} value={mechanic.name} />)}
+              </datalist>
+              <p className="mt-1 text-xs text-gray-300">
+                {selectedMechanic
+                  ? `Configured mechanic pay: $${selectedMechanic.pay_rate.toFixed(2)} per billable hour (separate from customer labor rate).`
+                  : 'Configure mechanic pay rates in Financials to include them in mechanic output.'}
+              </p>
             </div>
+
+            {id && (
+              <div className="mb-4 rounded-lg border border-gray-700 bg-gray-900 p-3 text-sm text-gray-200">
+                <p>Date added: {formatTicketDate(ticketDates.createdAt)}</p>
+                <p>
+                  Awaiting payment date:{' '}
+                  {ticketDates.paymentReadyAt
+                    ? formatTicketDate(ticketDates.paymentReadyAt)
+                    : 'Recorded when this ticket reaches awaiting payment, pickup, or complete.'}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Description */}
@@ -686,65 +732,14 @@ export default function RepairForm() {
         </div>
       )}
 
-      {/* Boat Modal */}
       {showBoatModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg p-6 w-96">
-            <h3 className="text-xl font-bold mb-4">Create New Boat</h3>
-            <div className="space-y-4">
-              <input
-                type="text"
-                placeholder="Boat Name"
-                value={newBoat.name}
-                onChange={(e) => setNewBoat({...newBoat, name: e.target.value})}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-              <input
-                type="text"
-                placeholder="Registration Number"
-                value={newBoat.registration_number}
-                onChange={(e) => setNewBoat({...newBoat, registration_number: e.target.value})}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-                required
-              />
-              <input
-                type="text"
-                placeholder="Make"
-                value={newBoat.make}
-                onChange={(e) => setNewBoat({...newBoat, make: e.target.value})}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-              <input
-                type="text"
-                placeholder="Model"
-                value={newBoat.model}
-                onChange={(e) => setNewBoat({...newBoat, model: e.target.value})}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-              <input
-                type="number"
-                placeholder="Year"
-                value={newBoat.year}
-                onChange={(e) => setNewBoat({...newBoat, year: parseInt(e.target.value)})}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-            </div>
-            <div className="flex gap-4 mt-6">
-              <button
-                onClick={() => createBoat(formData.customer_id)}
-                className="flex-1 bg-primary text-white py-2 rounded-lg hover:bg-opacity-90"
-              >
-                Create
-              </button>
-              <button
-                onClick={() => setShowBoatModal(false)}
-                className="flex-1 bg-gray-300 text-gray-800 py-2 rounded-lg hover:bg-gray-400"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
+        <BoatFormModal
+          customers={customers}
+          defaultOwnerId={formData.customer_id ? Number(formData.customer_id) : null}
+          onClose={() => setShowBoatModal(false)}
+          onSaved={handleBoatSaved}
+          onEngineChanged={handleEngineChanged}
+        />
       )}
 
       {/* Engine Modal */}
@@ -798,7 +793,9 @@ export default function RepairForm() {
               >
                 <option value="">Not installed</option>
                 {boats.map(boat => (
-                  <option key={boat.id} value={String(boat.id)}>{boat.name || boat.registration_number} ({boat.registration_number})</option>
+                  <option key={boat.id} value={String(boat.id)}>
+                    {[boat.registration_number, [boat.make, boat.model].filter(Boolean).join(' ')].filter(Boolean).join(' - ')}
+                  </option>
                 ))}
               </select>
             </div>
@@ -848,13 +845,6 @@ export default function RepairForm() {
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg"
               />
               <input
-                type="text"
-                placeholder="Category"
-                value={newPart.category}
-                onChange={(e) => setNewPart({...newPart, category: e.target.value})}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
-              <input
                 type="number"
                 step="0.01"
                 placeholder="Unit Cost"
@@ -870,13 +860,19 @@ export default function RepairForm() {
                 onChange={(e) => setNewPart({...newPart, selling_price: e.target.value})}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg"
               />
-              <input
-                type="number"
-                placeholder="Quantity In Stock"
-                value={newPart.quantity_in_stock}
-                onChange={(e) => setNewPart({...newPart, quantity_in_stock: e.target.value})}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-              />
+              <div>
+                <label htmlFor="new-part-quantity-in-stock" className="mb-1 block text-sm font-semibold">
+                  Quantity in Stock
+                </label>
+                <input
+                  type="number"
+                  id="new-part-quantity-in-stock"
+                  placeholder="Starting quantity"
+                  value={newPart.quantity_in_stock}
+                  onChange={(e) => setNewPart({...newPart, quantity_in_stock: e.target.value})}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                />
+              </div>
             </div>
             <div className="flex gap-4 mt-6">
               <button

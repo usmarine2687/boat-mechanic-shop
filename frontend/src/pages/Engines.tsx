@@ -5,17 +5,19 @@ interface Engine {
   id: number;
   serial_number: string;
   engine_type: string;
-  make?: string;
-  model?: string;
-  horsepower?: string;
-  current_boat_id?: number;
+  make?: string | null;
+  model?: string | null;
+  horsepower?: string | null;
+  current_boat_id?: number | null;
   status: string;
 }
 
 interface Boat {
   id: number;
   registration_number: string;
-  name?: string;
+  name?: string | null;
+  make?: string | null;
+  model?: string | null;
 }
 
 const emptyForm = {
@@ -209,7 +211,9 @@ export default function Engines() {
                   >
                     <option value="">Not installed</option>
                     {boats.map(b => (
-                      <option key={b.id} value={b.id}>{b.registration_number} - {b.name}</option>
+                      <option key={b.id} value={b.id}>
+                        {[b.registration_number, [b.make, b.model].filter(Boolean).join(' ')].filter(Boolean).join(' - ')}
+                      </option>
                     ))}
                   </select>
                 </div>
@@ -248,6 +252,7 @@ export default function Engines() {
                 <th className="px-6 py-3 text-left">Type</th>
                 <th className="px-6 py-3 text-left">Manufacturer / Model</th>
                 <th className="px-6 py-3 text-left">HP</th>
+                <th className="px-6 py-3 text-left">Attached Boat</th>
                 <th className="px-6 py-3 text-left">Status</th>
                 <th className="px-6 py-3 text-left">Actions</th>
               </tr>
@@ -257,8 +262,11 @@ export default function Engines() {
                 <tr key={engine.id} className="hover:bg-gray-50">
                   <td className="px-6 py-3 font-semibold">{engine.serial_number}</td>
                   <td className="px-6 py-3">{engine.engine_type}</td>
-                  <td className="px-6 py-3">{engine.make && engine.model ? `${engine.make} ${engine.model}` : '-'}</td>
+                  <td className="px-6 py-3">{[engine.make, engine.model].filter(Boolean).join(' ') || '-'}</td>
                   <td className="px-6 py-3">{engine.horsepower || '-'}</td>
+                  <td className="px-6 py-3">
+                    {boats.find(boat => boat.id === engine.current_boat_id)?.registration_number || 'Not attached'}
+                  </td>
                   <td className="px-6 py-3">
                     <span className={`rounded-full px-3 py-1 text-sm font-semibold ${
                       engine.status === 'installed' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'

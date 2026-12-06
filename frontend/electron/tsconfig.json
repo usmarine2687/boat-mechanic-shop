@@ -8,6 +8,7 @@
     "esModuleInterop": true,
     "moduleResolution": "Node",
     "resolveJsonModule": true,
+    "rootDir": ".",
     "outDir": "../dist-electron"
   },
   "include": ["*.ts"]

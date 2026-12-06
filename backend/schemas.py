@@ -1,7 +1,7 @@
 """
 Pydantic schemas for request/response validation.
 """
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional, List
 from datetime import datetime
 from enum import Enum
@@ -72,10 +72,13 @@ class CustomerResponse(CustomerBase):
 class BoatBase(BaseModel):
     registration_number: str
     name: Optional[str] = None
+    boat_type: Optional[str] = None
     make: Optional[str] = None
     model: Optional[str] = None
+    primary_color: Optional[str] = None
+    secondary_color: Optional[str] = None
     year: Optional[int] = None
-    owner_id: int
+    owner_id: Optional[int] = None
 
 
 class BoatCreate(BoatBase):
@@ -85,8 +88,11 @@ class BoatCreate(BoatBase):
 class BoatUpdate(BaseModel):
     registration_number: Optional[str] = None
     name: Optional[str] = None
+    boat_type: Optional[str] = None
     make: Optional[str] = None
     model: Optional[str] = None
+    primary_color: Optional[str] = None
+    secondary_color: Optional[str] = None
     year: Optional[int] = None
     owner_id: Optional[int] = None
 
@@ -200,6 +206,25 @@ class PartResponse(PartBase):
         from_attributes = True
 
 
+class MechanicCreate(BaseModel):
+    name: str
+    pay_rate: float = Field(ge=0)
+
+
+class MechanicUpdate(BaseModel):
+    pay_rate: float = Field(ge=0)
+
+
+class MechanicResponse(BaseModel):
+    id: int
+    name: str
+    pay_rate: float
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
 # Repair Schemas
 class RepairPartItem(BaseModel):
     part_id: int
@@ -243,12 +268,14 @@ class RepairUpdate(BaseModel):
 
 class RepairResponse(RepairBase):
     id: int
+    mechanic_pay_rate: Optional[float]
     parts: List[PartResponse] = []
     parts_subtotal: float
     labor_subtotal: float
     tax_amount: float
     total: float
     created_at: datetime
+    payment_ready_at: Optional[datetime]
     completed_at: Optional[datetime]
     invoiced_at: Optional[datetime]
 

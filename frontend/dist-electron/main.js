@@ -39,11 +39,19 @@ const path = __importStar(require("path"));
 const os = __importStar(require("os"));
 const fs = __importStar(require("fs"));
 const http = __importStar(require("http"));
+const electron_updater_1 = require("electron-updater");
 let mainWindow = null;
 let splashWindow = null;
-let tray = null;
+let splashPageLoaded = false;
+let splashStatus = 'Initializing...';
 let backendProcess = null;
 let isQuittingApp = false;
+let updateState = {
+    availableVersion: null,
+    downloading: false,
+    downloadProgress: 0,
+    error: null,
+};
 const isDev = process.env.VITE_DEV_SERVER_URL ? true : false;
 const preloadPath = path.join(__dirname, 'preload.js');
 const appPath = isDev ? process.cwd() : electron_1.app.getAppPath();
@@ -82,32 +90,75 @@ function writeAppSettings(settings) {
     }
     catch (error) {
         logIt(`Failed to write app settings: ${error}`);
+        throw error;
     }
 }
-function getBusinessName() {
-    const businessName = readAppSettings().businessName?.trim();
-    return businessName || 'Boat Mechanic Shop';
+function getShopInfo() {
+    const settings = readAppSettings();
+    return {
+        name: settings.businessName?.trim() || 'Boat Mechanic Shop',
+        address: settings.shopAddress?.trim() || '',
+        phone: settings.shopPhone?.trim() || '',
+        email: settings.shopEmail?.trim() || '',
+    };
 }
-function isBusinessNameConfigured() {
-    const { businessName, businessNameConfigured } = readAppSettings();
-    const normalizedName = businessName?.trim();
-    return Boolean(businessNameConfigured || (normalizedName && normalizedName !== 'Boat Mechanic Shop'));
+function isShopInfoConfigured() {
+    const shopInfo = getShopInfo();
+    return Boolean(shopInfo.name && shopInfo.address && shopInfo.phone && shopInfo.email);
 }
-function saveBusinessName(rawBusinessName) {
-    const businessName = rawBusinessName.trim() || 'Boat Mechanic Shop';
-    writeAppSettings({ businessName, businessNameConfigured: true });
-    electron_1.app.setName(businessName);
+function saveShopInfo(shopInfo) {
+    const savedShopInfo = {
+        name: String(shopInfo?.name ?? '').trim(),
+        address: String(shopInfo?.address ?? '').trim(),
+        phone: String(shopInfo?.phone ?? '').trim(),
+        email: String(shopInfo?.email ?? '').trim(),
+    };
+    if (!savedShopInfo.name || !savedShopInfo.address || !savedShopInfo.phone || !savedShopInfo.email) {
+        throw new Error('Shop name, address, phone number, and email address are required.');
+    }
+    writeAppSettings({
+        businessName: savedShopInfo.name,
+        businessNameConfigured: true,
+        shopAddress: savedShopInfo.address,
+        shopPhone: savedShopInfo.phone,
+        shopEmail: savedShopInfo.email,
+    });
+    electron_1.app.setName(savedShopInfo.name);
     if (mainWindow) {
-        mainWindow.setTitle(businessName);
+        mainWindow.setTitle(savedShopInfo.name);
     }
     if (splashWindow) {
-        splashWindow.setTitle(businessName);
+        splashWindow.setTitle(savedShopInfo.name);
     }
-    return businessName;
+    return savedShopInfo;
 }
-electron_1.ipcMain.handle('get-business-name', () => getBusinessName());
-electron_1.ipcMain.handle('is-business-name-configured', () => isBusinessNameConfigured());
-electron_1.ipcMain.handle('set-business-name', (_event, businessName) => saveBusinessName(String(businessName || '')));
+electron_1.ipcMain.handle('get-shop-info', () => getShopInfo());
+electron_1.ipcMain.handle('is-shop-info-configured', () => isShopInfoConfigured());
+electron_1.ipcMain.handle('set-shop-info', (_event, shopInfo) => saveShopInfo(shopInfo));
+electron_1.ipcMain.handle('get-update-state', () => ({ ...updateState }));
+electron_1.ipcMain.handle('download-app-update', async () => {
+    if (!updateState.availableVersion) {
+        throw new Error('No application update is currently available.');
+    }
+    if (updateState.downloading) {
+        return { ...updateState };
+    }
+    updateState = { ...updateState, downloading: true, downloadProgress: 0, error: null };
+    sendUpdateState();
+    try {
+        await electron_updater_1.autoUpdater.downloadUpdate();
+        return { ...updateState };
+    }
+    catch (error) {
+        updateState = {
+            ...updateState,
+            downloading: false,
+            error: error instanceof Error ? error.message : String(error),
+        };
+        sendUpdateState();
+        throw error;
+    }
+});
 electron_1.ipcMain.handle('minimize-window', () => mainWindow?.minimize());
 electron_1.ipcMain.handle('maximize-window', () => {
     if (!mainWindow)
@@ -129,6 +180,7 @@ electron_1.app.on('ready', () => {
     try {
         fs.mkdirSync(electron_1.app.getPath('userData'), { recursive: true });
         createSplashWindow();
+        setupAutoUpdater();
         startFrontendServer(); // Start frontend first
         startBackend(); // Then start backend
         waitForBackend(); // Then wait for backend to be ready
@@ -137,71 +189,90 @@ electron_1.app.on('ready', () => {
         logIt(`Error in app.on('ready'): ${err}`);
     }
 });
-// Simple HTML for splash screen
-const splashHTML = `
-<!DOCTYPE html>
-<html>
-<head>
-  <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
+function sendUpdateState() {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('update-state-changed', { ...updateState });
     }
-    body {
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      width: 100%;
-      height: 100%;
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      color: white;
-    }
-    .container {
-      text-align: center;
-    }
-    h1 {
-      font-size: 2.5rem;
-      margin-bottom: 20px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-    }
-    .spinner {
-      border: 4px solid rgba(255, 255, 255, 0.3);
-      border-top: 4px solid white;
-      border-radius: 50%;
-      width: 50px;
-      height: 50px;
-      animation: spin 1s linear infinite;
-      margin: 0 auto 20px;
-    }
-    @keyframes spin {
-      0% { transform: rotate(0deg); }
-      100% { transform: rotate(360deg); }
-    }
-    .status {
-      font-size: 1.1rem;
-      opacity: 0.9;
-    }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <h1>${getBusinessName()}</h1>
-    <div class="spinner"></div>
-    <div class="status">Initializing...</div>
-  </div>
-</body>
-</html>
-`;
+}
+function supportsAutoUpdates() {
+    return electron_1.app.isPackaged && process.platform === 'win32' && !process.env.PORTABLE_EXECUTABLE_DIR;
+}
+function checkForUpdates() {
+    if (!supportsAutoUpdates())
+        return;
+    electron_updater_1.autoUpdater.checkForUpdates().catch(error => {
+        logIt(`Update check failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
+}
+function setupAutoUpdater() {
+    if (!supportsAutoUpdates())
+        return;
+    electron_updater_1.autoUpdater.autoDownload = false;
+    electron_updater_1.autoUpdater.autoInstallOnAppQuit = false;
+    electron_updater_1.autoUpdater.allowPrerelease = false;
+    electron_updater_1.autoUpdater.allowDowngrade = false;
+    electron_updater_1.autoUpdater.on('update-available', info => {
+        updateState = {
+            availableVersion: info.version,
+            downloading: false,
+            downloadProgress: 0,
+            error: null,
+        };
+        sendUpdateState();
+        logIt(`Application update ${info.version} is available.`);
+    });
+    electron_updater_1.autoUpdater.on('update-not-available', () => {
+        updateState = {
+            availableVersion: null,
+            downloading: false,
+            downloadProgress: 0,
+            error: null,
+        };
+        sendUpdateState();
+    });
+    electron_updater_1.autoUpdater.on('download-progress', progress => {
+        updateState = {
+            ...updateState,
+            downloading: true,
+            downloadProgress: Math.round(progress.percent),
+            error: null,
+        };
+        sendUpdateState();
+    });
+    electron_updater_1.autoUpdater.on('update-downloaded', info => {
+        updateState = {
+            availableVersion: info.version,
+            downloading: false,
+            downloadProgress: 100,
+            error: null,
+        };
+        sendUpdateState();
+        logIt(`Application update ${info.version} downloaded; starting installation.`);
+        setTimeout(() => electron_updater_1.autoUpdater.quitAndInstall(), 500);
+    });
+    electron_updater_1.autoUpdater.on('error', error => {
+        updateState = {
+            ...updateState,
+            downloading: false,
+            error: error.message,
+        };
+        sendUpdateState();
+        logIt(`Application update failed: ${error.message}`);
+    });
+    checkForUpdates();
+    const updateCheckInterval = setInterval(checkForUpdates, 6 * 60 * 60 * 1000);
+    updateCheckInterval.unref();
+}
 function createSplashWindow() {
+    splashPageLoaded = false;
+    splashStatus = 'Initializing...';
     splashWindow = new electron_1.BrowserWindow({
         width: 600,
         height: 400,
         minWidth: 600,
         minHeight: 400,
-        title: getBusinessName(),
+        backgroundColor: '#0f172a',
+        title: getShopInfo().name,
         webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
@@ -211,8 +282,26 @@ function createSplashWindow() {
         frame: false,
         alwaysOnTop: true,
     });
-    const dataUrl = 'data:text/html;base64,' + Buffer.from(splashHTML).toString('base64');
-    splashWindow.loadURL(dataUrl);
+    splashWindow.webContents.once('did-finish-load', () => {
+        splashPageLoaded = true;
+        const window = splashWindow;
+        if (!window)
+            return;
+        window.webContents.executeJavaScript(`
+      document.querySelector('.business-name').textContent = ${JSON.stringify(getShopInfo().name)};
+      document.querySelector('.status').textContent = ${JSON.stringify(splashStatus)};
+    `).catch(error => logIt(`Error initializing splash screen: ${error}`));
+    });
+    const splashPath = electron_1.app.isPackaged
+        ? path.join(electron_1.app.getAppPath(), 'dist', 'splash.html')
+        : path.join(process.cwd(), 'public', 'splash.html');
+    splashWindow.loadFile(splashPath).catch(error => logIt(`Error loading splash screen: ${error}`));
+}
+function updateSplashStatus(status) {
+    splashStatus = status;
+    if (!splashWindow || !splashPageLoaded)
+        return;
+    splashWindow.webContents.executeJavaScript(`document.querySelector('.status').textContent = ${JSON.stringify(status)};`).catch(error => logIt(`Error updating splash: ${error}`));
 }
 function checkBackendReady() {
     return new Promise((resolve) => {
@@ -304,16 +393,7 @@ async function waitForBackend(maxAttempts = 12) {
         }
         attempts++;
         logIt(`Backend not ready yet, attempt ${attempts}/${maxAttempts}`);
-        if (splashWindow) {
-            try {
-                splashWindow.webContents.executeJavaScript(`
-          document.querySelector('.status').textContent = 'Loading... (${attempts}/${maxAttempts})';
-        `).catch(() => { });
-            }
-            catch (e) {
-                logIt(`Error updating splash: ${e}`);
-            }
-        }
+        updateSplashStatus(`Loading... (${attempts}/${maxAttempts})`);
         await new Promise(resolve => setTimeout(resolve, 500)); // Wait 500ms between checks
     }
     clearTimeout(safetyTimeout);
@@ -528,7 +608,7 @@ function createWindow() {
             height: 900,
             minWidth: 800,
             minHeight: 600,
-            title: getBusinessName(),
+            title: getShopInfo().name,
             autoHideMenuBar: true,
             frame: false,
             webPreferences: {
@@ -537,6 +617,33 @@ function createWindow() {
                 contextIsolation: true,
             },
             show: false,
+        });
+        mainWindow.webContents.session.on('will-download', (_event, item) => {
+            const filename = item.getFilename();
+            const isInvoice = item.getMimeType() === 'application/pdf' && /^invoice_.+\.pdf$/i.test(filename);
+            if (!isInvoice)
+                return;
+            item.once('done', (_downloadEvent, state) => {
+                if (state !== 'completed')
+                    return;
+                const invoicePath = item.getSavePath();
+                if (!invoicePath) {
+                    const message = 'The invoice was downloaded, but its saved file location could not be determined.';
+                    logIt(message);
+                    electron_1.dialog.showErrorBox('Unable to open invoice', message);
+                    return;
+                }
+                electron_1.shell.openPath(invoicePath).then(error => {
+                    if (error) {
+                        logIt(`Unable to open invoice: ${error}`);
+                        electron_1.dialog.showErrorBox('Unable to open invoice', error);
+                    }
+                }).catch(error => {
+                    const message = `Unable to open invoice: ${error instanceof Error ? error.message : String(error)}`;
+                    logIt(message);
+                    electron_1.dialog.showErrorBox('Unable to open invoice', message);
+                });
+            });
         });
         mainWindow.loadURL(indexUrl).catch(err => {
             logIt(`Error loading URL: ${err}`);
@@ -615,62 +722,11 @@ function setupMenu() {
     const menu = electron_1.Menu.buildFromTemplate(template);
     electron_1.Menu.setApplicationMenu(menu);
 }
-function createTray() {
-    const iconPath = isDev
-        ? path.join(__dirname, '../../assets/icon.png')
-        : path.join(process.resourcesPath, 'assets', 'icon.png');
-    if (!fs.existsSync(iconPath)) {
-        console.warn(`Tray icon not found at ${iconPath}`);
-    }
-    tray = new electron_1.Tray(fs.existsSync(iconPath) ? iconPath : path.join(__dirname, '../../assets/icon-fallback.png'));
-    const contextMenu = electron_1.Menu.buildFromTemplate([
-        {
-            label: 'Show',
-            click: () => {
-                if (mainWindow) {
-                    mainWindow.show();
-                    mainWindow.focus();
-                }
-            },
-        },
-        {
-            label: 'Hide',
-            click: () => {
-                mainWindow?.hide();
-            },
-        },
-        { type: 'separator' },
-        {
-            label: 'Exit',
-            click: () => {
-                quitApplication();
-            },
-        },
-    ]);
-    tray.setContextMenu(contextMenu);
-    const toggleMainWindow = () => {
-        if (mainWindow?.isVisible()) {
-            mainWindow.hide();
-        }
-        else {
-            mainWindow?.show();
-            mainWindow?.focus();
-        }
-    };
-    // Use double-click for show/hide so single right-click can reliably open the tray menu on Windows.
-    tray.on('double-click', () => {
-        toggleMainWindow();
-    });
-    tray.on('right-click', () => {
-        tray?.popUpContextMenu();
-    });
-}
 function quitApplication() {
     if (isQuittingApp) {
         return;
     }
     isQuittingApp = true;
-    electron_1.app.isQuitting = true;
     if (backendProcess) {
         backendProcess.kill();
         backendProcess = null;
@@ -703,7 +759,6 @@ electron_1.ipcMain.handle('set-auto-start', (_event, enabled) => {
     try {
         if (process.platform === 'win32') {
             if (enabled) {
-                const appPath = electron_1.app.getPath('exe');
                 // Create shortcut (requires additional module in production)
                 console.log('Auto-start enabled (requires shortcut creation)');
             }

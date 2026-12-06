@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { repairAPI } from '../api';
+import type { AppUpdateState } from '../types';
 
 interface RepairStats {
   active_repairs: number;
@@ -14,6 +15,12 @@ const AWAITING_STATUSES = new Set(['AWAITING_PARTS', 'AWAITING_WELDER', 'AWAITIN
 const PAYMENT_STATUSES = new Set(['AWAITING_PAYMENT']);
 
 export default function Dashboard() {
+  const [updateState, setUpdateState] = useState<AppUpdateState>({
+    availableVersion: null,
+    downloading: false,
+    downloadProgress: 0,
+    error: null,
+  });
   const [stats, setStats] = useState<RepairStats>({
     active_repairs: 0,
     awaiting_repairs: 0,
@@ -22,15 +29,34 @@ export default function Dashboard() {
   });
 
   useEffect(() => {
+    const appUpdates = window.appUpdates;
+    if (!appUpdates?.getState || !appUpdates.onStateChanged) return;
+
+    let receivedUpdateEvent = false;
+    const unsubscribe = appUpdates.onStateChanged((state) => {
+      receivedUpdateEvent = true;
+      setUpdateState(state);
+    });
+
+    appUpdates.getState()
+      .then((state) => {
+        if (!receivedUpdateEvent) setUpdateState(state);
+      })
+      .catch((err) => console.error('Error loading update status:', err));
+
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
     repairAPI.list(0, 1000)
       .then((res) => {
         const repairs = Array.isArray(res.data) ? res.data : [];
         const currentYear = new Date().getFullYear();
-        const activeRepairs = repairs.filter((repair: any) => ACTIVE_STATUSES.has(String(repair?.status || ''))).length;
-        const awaitingRepairs = repairs.filter((repair: any) => AWAITING_STATUSES.has(String(repair?.status || ''))).length;
-        const awaitingPayment = repairs.filter((repair: any) => PAYMENT_STATUSES.has(String(repair?.status || ''))).length;
-        const completedThisYear = repairs.filter((repair: any) => {
-          if (!repair?.completed_at) return false;
+        const activeRepairs = repairs.filter(repair => ACTIVE_STATUSES.has(repair.status)).length;
+        const awaitingRepairs = repairs.filter(repair => AWAITING_STATUSES.has(repair.status)).length;
+        const awaitingPayment = repairs.filter(repair => PAYMENT_STATUSES.has(repair.status)).length;
+        const completedThisYear = repairs.filter(repair => {
+          if (!repair.completed_at) return false;
           return new Date(repair.completed_at).getFullYear() === currentYear;
         }).length;
 
@@ -78,6 +104,29 @@ export default function Dashboard() {
           <p className="text-sm uppercase tracking-[0.24em] text-gray-400">Overview</p>
           <h1 className="text-4xl font-bold text-white">Dashboard</h1>
         </div>
+        {updateState.availableVersion && (
+          <div className="flex flex-col items-end gap-1">
+            <button
+              type="button"
+              disabled={updateState.downloading}
+              onClick={() => {
+                window.appUpdates?.downloadAndInstall?.().catch((err) => {
+                  console.error('Error downloading application update:', err);
+                });
+              }}
+              className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-wait disabled:opacity-70"
+            >
+              {updateState.downloading
+                ? `Downloading update... ${updateState.downloadProgress}%`
+                : `Update available (v${updateState.availableVersion})`}
+            </button>
+            {updateState.error && (
+              <p className="max-w-sm text-right text-sm text-red-300">
+                Update failed: {updateState.error}. Click to retry.
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -94,13 +143,13 @@ export default function Dashboard() {
         <h2 className="mb-4 text-2xl font-bold text-white">Quick Actions</h2>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <Link to="/customers" className="block rounded-xl border border-blue-500/30 bg-blue-500/10 p-4 text-center transition hover:bg-blue-500/20">
-            <p className="text-lg font-semibold text-white">Add Customer</p>
+            <p className="text-lg font-semibold text-white">Customers</p>
           </Link>
           <Link to="/boats" className="block rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-center transition hover:bg-emerald-500/20">
-            <p className="text-lg font-semibold text-white">Register Boat</p>
+            <p className="text-lg font-semibold text-white">Boats</p>
           </Link>
           <Link to="/repairs/new" className="block rounded-xl border border-violet-500/30 bg-violet-500/10 p-4 text-center transition hover:bg-violet-500/20">
-            <p className="text-lg font-semibold text-white">Create Repair</p>
+            <p className="text-lg font-semibold text-white">Create New Repair</p>
           </Link>
         </div>
       </div>

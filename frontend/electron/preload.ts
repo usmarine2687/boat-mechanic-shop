@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { AppUpdateState, ShopInfo } from './types';
 
 contextBridge.exposeInMainWorld('electron', {
   getAutoStartEnabled: () => ipcRenderer.invoke('get-auto-start-enabled'),
@@ -6,9 +7,19 @@ contextBridge.exposeInMainWorld('electron', {
 });
 
 contextBridge.exposeInMainWorld('appConfig', {
-  getBusinessName: () => ipcRenderer.invoke('get-business-name'),
-  isBusinessNameConfigured: () => ipcRenderer.invoke('is-business-name-configured'),
-  setBusinessName: (businessName: string) => ipcRenderer.invoke('set-business-name', businessName),
+  getShopInfo: (): Promise<ShopInfo> => ipcRenderer.invoke('get-shop-info'),
+  isShopInfoConfigured: (): Promise<boolean> => ipcRenderer.invoke('is-shop-info-configured'),
+  setShopInfo: (shopInfo: ShopInfo): Promise<ShopInfo> => ipcRenderer.invoke('set-shop-info', shopInfo),
+});
+
+contextBridge.exposeInMainWorld('appUpdates', {
+  getState: (): Promise<AppUpdateState> => ipcRenderer.invoke('get-update-state'),
+  downloadAndInstall: (): Promise<AppUpdateState> => ipcRenderer.invoke('download-app-update'),
+  onStateChanged: (callback: (state: AppUpdateState) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: AppUpdateState) => callback(state);
+    ipcRenderer.on('update-state-changed', listener);
+    return () => ipcRenderer.removeListener('update-state-changed', listener);
+  },
 });
 
 contextBridge.exposeInMainWorld('windowControls', {

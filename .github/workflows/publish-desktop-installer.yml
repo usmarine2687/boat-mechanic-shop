@@ -78,13 +78,7 @@ jobs:
         run: npm ci
         working-directory: frontend
 
-      - name: Build Windows installer
-        run: npm run electron-build
-        working-directory: frontend
-
-      - name: Create GitHub Release with installer
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify release tag matches app version
         shell: pwsh
         run: |
           $package = Get-Content frontend/package.json -Raw | ConvertFrom-Json
@@ -92,11 +86,9 @@ jobs:
           if ($env:GITHUB_REF_NAME -ne $expectedTag) {
             throw "Release tag must match the frontend version: $expectedTag"
           }
-          $installer = "frontend/dist/Boat Mechanic Shop Setup $($package.version).exe"
-          if (-not (Test-Path $installer)) {
-            throw "Installer not found: $installer"
-          }
-          gh release create $env:GITHUB_REF_NAME $installer --title "Boat Mechanic Shop $($package.version)" --generate-notes --verify-tag
-          if ($LASTEXITCODE -ne 0) {
-            throw 'GitHub Release creation failed.'
-          }
+
+      - name: Build and publish NSIS installer with update metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run electron-build -- --win nsis --publish always
+        working-directory: frontend

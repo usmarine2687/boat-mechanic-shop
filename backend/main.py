@@ -4,7 +4,8 @@ FastAPI application for Boat Mechanic Shop management system.
 from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text
+from sqlalchemy import MetaData, func, text
+from sqlalchemy.schema import CreateIndex, CreateTable
 from sqlalchemy.orm import Session
 from datetime import datetime
 import io
@@ -17,6 +18,7 @@ from schemas import (
     BoatCreate, BoatResponse, BoatUpdate,
     EngineCreate, EngineResponse, EngineUpdate, EngineMovementCreate, EngineMovementResponse,
     PartCreate, PartResponse, PartUpdate,
+    MechanicCreate, MechanicResponse, MechanicUpdate,
     RepairCreate, RepairResponse, RepairUpdate, RepairInvoiceResponse
 )
 from invoice_generator import generate_repair_invoice_pdf
@@ -25,21 +27,69 @@ import models
 # Create tables
 Base.metadata.create_all(bind=engine)
 
-with engine.begin() as connection:
-    column_names = connection.execute(text("PRAGMA table_info('repairs')")).fetchall()
-    repair_columns = {row[1] for row in column_names}
-    if 'mechanic_name' not in repair_columns:
-        connection.execute(text("ALTER TABLE repairs ADD COLUMN mechanic_name VARCHAR"))
+with engine.connect() as connection:
+    connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+    connection.commit()
+    try:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        column_names = connection.execute(text("PRAGMA table_info('repairs')")).fetchall()
+        repair_columns = {row[1] for row in column_names}
+        if 'mechanic_name' not in repair_columns:
+            connection.execute(text("ALTER TABLE repairs ADD COLUMN mechanic_name VARCHAR"))
+        if 'mechanic_pay_rate' not in repair_columns:
+            connection.execute(text("ALTER TABLE repairs ADD COLUMN mechanic_pay_rate FLOAT"))
+        if 'payment_ready_at' not in repair_columns:
+            connection.execute(text("ALTER TABLE repairs ADD COLUMN payment_ready_at DATETIME"))
 
-    customer_columns = {row[1] for row in connection.execute(text("PRAGMA table_info('customers')")).fetchall()}
-    if 'tax_id_number' not in customer_columns:
-        connection.execute(text("ALTER TABLE customers ADD COLUMN tax_id_number VARCHAR"))
+        customer_columns = {row[1] for row in connection.execute(text("PRAGMA table_info('customers')")).fetchall()}
+        if 'tax_id_number' not in customer_columns:
+            connection.execute(text("ALTER TABLE customers ADD COLUMN tax_id_number VARCHAR"))
 
-    engine_columns = {row[1] for row in connection.execute(text("PRAGMA table_info('engines')")).fetchall()}
-    if 'horsepower' not in engine_columns:
-        connection.execute(text("ALTER TABLE engines ADD COLUMN horsepower VARCHAR"))
+        engine_columns = {row[1] for row in connection.execute(text("PRAGMA table_info('engines')")).fetchall()}
+        if 'horsepower' not in engine_columns:
+            connection.execute(text("ALTER TABLE engines ADD COLUMN horsepower VARCHAR"))
+
+        boat_info = connection.execute(text("PRAGMA table_info('boats')")).fetchall()
+        boat_columns = {row[1] for row in boat_info}
+        if 'boat_type' not in boat_columns:
+            connection.execute(text("ALTER TABLE boats ADD COLUMN boat_type VARCHAR"))
+        if 'primary_color' not in boat_columns:
+            connection.execute(text("ALTER TABLE boats ADD COLUMN primary_color VARCHAR"))
+        if 'secondary_color' not in boat_columns:
+            connection.execute(text("ALTER TABLE boats ADD COLUMN secondary_color VARCHAR"))
+
+        owner_column = next(row for row in boat_info if row[1] == 'owner_id')
+        if owner_column[3]:
+            replacement_metadata = MetaData()
+            models.Customer.__table__.to_metadata(replacement_metadata)
+            replacement_table = models.Boat.__table__.to_metadata(
+                replacement_metadata,
+                name="boats_replacement",
+            )
+            connection.execute(CreateTable(replacement_table))
+            replacement_columns = [column.name for column in replacement_table.columns]
+            boat_columns = {
+                row[1] for row in connection.execute(text("PRAGMA table_info('boats')")).fetchall()
+            }
+            source_columns = [column for column in replacement_columns if column in boat_columns]
+            quoted_columns = ", ".join(f'"{column}"' for column in source_columns)
+            connection.execute(text(
+                f"INSERT INTO boats_replacement ({quoted_columns}) "
+                f"SELECT {quoted_columns} FROM boats"
+            ))
+            connection.execute(text("DROP TABLE boats"))
+            connection.execute(text("ALTER TABLE boats_replacement RENAME TO boats"))
+            for index in models.Boat.__table__.indexes:
+                connection.execute(CreateIndex(index))
+        connection.commit()
+    finally:
+        if connection.in_transaction():
+            connection.rollback()
+        connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+        connection.commit()
 
 app = FastAPI(title="Boat Mechanic Shop API", version="1.0.0")
+MAX_ENGINES_PER_BOAT = 8
 
 # Enable CORS for frontend
 app.add_middleware(
@@ -139,12 +189,12 @@ def update_customer(customer_id: int, customer: CustomerUpdate, db: Session = De
 @app.post("/api/boats", response_model=BoatResponse, tags=["Boats"])
 def create_boat(boat: BoatCreate, db: Session = Depends(get_db)):
     """Create a new boat"""
-    # Verify customer exists
-    customer = db.query(models.Customer).filter(
-        models.Customer.id == boat.owner_id
-    ).first()
-    if not customer:
-        raise HTTPException(status_code=404, detail="Customer not found")
+    if boat.owner_id is not None:
+        customer = db.query(models.Customer).filter(
+            models.Customer.id == boat.owner_id
+        ).first()
+        if not customer:
+            raise HTTPException(status_code=404, detail="Customer not found")
     
     # Check if registration number already exists
     existing = db.query(models.Boat).filter(
@@ -208,12 +258,17 @@ def create_engine(engine: EngineCreate, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="Engine serial number already exists")
     
     # Verify boat exists if provided
-    if engine.current_boat_id:
+    if engine.current_boat_id is not None:
         boat = db.query(models.Boat).filter(
             models.Boat.id == engine.current_boat_id
         ).first()
         if not boat:
             raise HTTPException(status_code=404, detail="Boat not found")
+        attached_engine_count = db.query(models.Engine).filter(
+            models.Engine.current_boat_id == engine.current_boat_id
+        ).count()
+        if attached_engine_count >= MAX_ENGINES_PER_BOAT:
+            raise HTTPException(status_code=400, detail="A boat cannot have more than 8 attached engines")
     
     db_engine = models.Engine(**engine.dict())
     db.add(db_engine)
@@ -246,6 +301,18 @@ def update_engine(engine_id: int, engine: EngineUpdate, db: Session = Depends(ge
         raise HTTPException(status_code=404, detail="Engine not found")
     
     update_data = engine.dict(exclude_unset=True)
+    target_boat_id = update_data.get("current_boat_id", db_engine.current_boat_id)
+    if target_boat_id is not None and target_boat_id != db_engine.current_boat_id:
+        boat = db.query(models.Boat).filter(models.Boat.id == target_boat_id).first()
+        if not boat:
+            raise HTTPException(status_code=404, detail="Boat not found")
+        attached_engine_count = db.query(models.Engine).filter(
+            models.Engine.current_boat_id == target_boat_id,
+            models.Engine.id != db_engine.id,
+        ).count()
+        if attached_engine_count >= MAX_ENGINES_PER_BOAT:
+            raise HTTPException(status_code=400, detail="A boat cannot have more than 8 attached engines")
+
     for key, value in update_data.items():
         setattr(db_engine, key, value)
     
@@ -327,8 +394,74 @@ def update_part(part_id: int, part: PartUpdate, db: Session = Depends(get_db)):
 
 
 # ============================================================================
+# MECHANICS
+# ============================================================================
+
+@app.post("/api/mechanics", response_model=MechanicResponse, tags=["Mechanics"])
+def create_mechanic(mechanic: MechanicCreate, db: Session = Depends(get_db)):
+    name = mechanic.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Mechanic name is required")
+    if db.query(models.Mechanic).filter(func.lower(models.Mechanic.name) == name.lower()).first():
+        raise HTTPException(status_code=409, detail="A mechanic with this name already exists")
+
+    db_mechanic = models.Mechanic(name=name, pay_rate=mechanic.pay_rate)
+    db.add(db_mechanic)
+    db.query(models.Repair).filter(
+        func.lower(models.Repair.mechanic_name) == name.lower(),
+        models.Repair.mechanic_pay_rate.is_(None),
+    ).update(
+        {models.Repair.mechanic_pay_rate: mechanic.pay_rate},
+        synchronize_session=False,
+    )
+    db.commit()
+    db.refresh(db_mechanic)
+    return db_mechanic
+
+
+@app.get("/api/mechanics", response_model=list[MechanicResponse], tags=["Mechanics"])
+def list_mechanics(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
+    return db.query(models.Mechanic).order_by(models.Mechanic.name).offset(skip).limit(limit).all()
+
+
+@app.put("/api/mechanics/{mechanic_id}", response_model=MechanicResponse, tags=["Mechanics"])
+def update_mechanic(mechanic_id: int, mechanic: MechanicUpdate, db: Session = Depends(get_db)):
+    db_mechanic = db.query(models.Mechanic).filter(models.Mechanic.id == mechanic_id).first()
+    if not db_mechanic:
+        raise HTTPException(status_code=404, detail="Mechanic not found")
+
+    db_mechanic.pay_rate = mechanic.pay_rate
+    db.query(models.Repair).filter(
+        func.lower(models.Repair.mechanic_name) == db_mechanic.name.lower(),
+        models.Repair.mechanic_pay_rate.is_(None),
+    ).update(
+        {models.Repair.mechanic_pay_rate: mechanic.pay_rate},
+        synchronize_session=False,
+    )
+    db.commit()
+    db.refresh(db_mechanic)
+    return db_mechanic
+
+
+# ============================================================================
 # REPAIRS
 # ============================================================================
+
+PAYMENT_READY_STATUSES = {"AWAITING_PAYMENT", "AWAITING_PICKUP", "COMPLETE"}
+
+
+def normalize_repair_status(value) -> str:
+    return str(getattr(value, "value", value)).upper()
+
+
+def find_mechanic_by_name(db: Session, name: str | None):
+    normalized_name = (name or "").strip().lower()
+    if not normalized_name:
+        return None
+    return db.query(models.Mechanic).filter(
+        func.lower(models.Mechanic.name) == normalized_name
+    ).first()
+
 
 def calculate_repair_totals(db: Session, repair: models.Repair):
     """Calculate and update repair totals"""
@@ -375,6 +508,11 @@ def create_repair(repair: RepairCreate, db: Session = Depends(get_db)):
     
     repair_data = repair.dict(exclude={"parts"})
     repair_data["job_number"] = job_number
+    mechanic = find_mechanic_by_name(db, repair_data.get("mechanic_name"))
+    repair_data["mechanic_name"] = repair_data.get("mechanic_name") or None
+    repair_data["mechanic_pay_rate"] = mechanic.pay_rate if mechanic else None
+    if normalize_repair_status(repair.status) in PAYMENT_READY_STATUSES:
+        repair_data["payment_ready_at"] = datetime.utcnow()
     db_repair = models.Repair(**repair_data)
     
     # Add parts
@@ -421,9 +559,29 @@ def update_repair(repair_id: int, repair: RepairUpdate, db: Session = Depends(ge
     
     update_data = repair.dict(exclude_unset=True)
     parts_data = update_data.pop("parts", None)
+    previous_status = normalize_repair_status(db_repair.status)
+    previous_mechanic_name = (db_repair.mechanic_name or "").strip().lower()
+
+    if "mechanic_name" in update_data:
+        next_mechanic_name = (update_data["mechanic_name"] or "").strip()
+        update_data["mechanic_name"] = next_mechanic_name or None
+        if next_mechanic_name.lower() != previous_mechanic_name:
+            mechanic = find_mechanic_by_name(db, next_mechanic_name)
+            db_repair.mechanic_pay_rate = mechanic.pay_rate if mechanic else None
+        elif db_repair.mechanic_pay_rate is None:
+            mechanic = find_mechanic_by_name(db, next_mechanic_name)
+            if mechanic:
+                db_repair.mechanic_pay_rate = mechanic.pay_rate
 
     for key, value in update_data.items():
         setattr(db_repair, key, value)
+
+    next_status = normalize_repair_status(db_repair.status)
+    if next_status in PAYMENT_READY_STATUSES:
+        if previous_status not in PAYMENT_READY_STATUSES or db_repair.payment_ready_at is None:
+            db_repair.payment_ready_at = datetime.utcnow()
+    else:
+        db_repair.payment_ready_at = None
 
     if parts_data is not None:
         db_repair.parts = []
@@ -443,7 +601,14 @@ def update_repair(repair_id: int, repair: RepairUpdate, db: Session = Depends(ge
 
 
 @app.get("/api/repairs/{repair_id}/invoice", tags=["Repairs"])
-def generate_invoice(repair_id: int, db: Session = Depends(get_db)):
+def generate_invoice(
+    repair_id: int,
+    shop_name: str = "Boat Mechanic Shop",
+    shop_address: str = "",
+    shop_phone: str = "",
+    shop_email: str = "",
+    db: Session = Depends(get_db),
+):
     """Generate PDF invoice for a repair"""
     repair = db.query(models.Repair).filter(
         models.Repair.id == repair_id
@@ -454,6 +619,12 @@ def generate_invoice(repair_id: int, db: Session = Depends(get_db)):
     
     # Prepare data for PDF generation
     repair_data = {
+        'shop': {
+            'name': shop_name,
+            'address': shop_address,
+            'phone': shop_phone,
+            'email': shop_email,
+        },
         'repair': {
             'job_number': repair.job_number,
             'description': repair.description,

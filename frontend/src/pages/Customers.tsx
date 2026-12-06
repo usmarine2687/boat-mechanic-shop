@@ -1,17 +1,38 @@
 import React, { useState, useEffect } from 'react';
-import { customerAPI } from '../api';
+import { boatAPI, customerAPI, engineAPI } from '../api';
 
 interface Customer {
   id: number;
   name: string;
   type: string;
-  email?: string;
-  phone?: string;
-  address?: string;
-  city?: string;
-  state?: string;
-  zip_code?: string;
-  tax_id_number?: string;
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip_code?: string | null;
+  tax_id_number?: string | null;
+}
+
+interface CustomerBoat {
+  id: number;
+  registration_number: string;
+  name?: string | null;
+  make?: string | null;
+  model?: string | null;
+  primary_color?: string | null;
+  secondary_color?: string | null;
+  owner_id?: number | null;
+}
+
+interface CustomerEngine {
+  id: number;
+  serial_number: string;
+  make?: string | null;
+  model?: string | null;
+  horsepower?: string | null;
+  engine_type: string;
+  current_boat_id?: number | null;
 }
 
 const emptyForm = {
@@ -32,6 +53,11 @@ export default function Customers() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [formData, setFormData] = useState(emptyForm);
+  const [assetsCustomer, setAssetsCustomer] = useState<Customer | null>(null);
+  const [customerBoats, setCustomerBoats] = useState<CustomerBoat[]>([]);
+  const [customerEngines, setCustomerEngines] = useState<CustomerEngine[]>([]);
+  const [assetsLoading, setAssetsLoading] = useState(false);
+  const [assetsError, setAssetsError] = useState<string | null>(null);
 
   useEffect(() => {
     loadCustomers();
@@ -106,6 +132,27 @@ export default function Customers() {
     if (type === 'SHOP' || type === 'BUSINESS') return 'Business';
     return 'Individual';
   };
+
+  const viewAssets = async (customer: Customer) => {
+    setAssetsCustomer(customer);
+    setAssetsLoading(true);
+    setAssetsError(null);
+    try {
+      const [boatsResponse, enginesResponse] = await Promise.all([
+        boatAPI.list(),
+        engineAPI.list(),
+      ]);
+      setCustomerBoats(boatsResponse.data);
+      setCustomerEngines(enginesResponse.data);
+    } catch (err) {
+      console.error('Error loading customer assets:', err);
+      setAssetsError("Unable to load this customer's boats and engines. Please try again.");
+    } finally {
+      setAssetsLoading(false);
+    }
+  };
+
+  const ownedBoats = customerBoats.filter(boat => boat.owner_id === assetsCustomer?.id);
 
   return (
     <div className="space-y-6">
@@ -265,6 +312,14 @@ export default function Customers() {
                   <td className="px-6 py-3">{customer.phone || '-'}</td>
                   <td className="px-6 py-3">{customer.city || '-'}</td>
                   <td className="px-6 py-3">
+                    <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => viewAssets(customer)}
+                      className="rounded-md border border-blue-300 bg-white px-3 py-1 text-sm text-blue-700 hover:border-blue-500 hover:text-blue-600"
+                    >
+                      Assets
+                    </button>
                     <button
                       type="button"
                       onClick={() => openEditForm(customer)}
@@ -272,6 +327,7 @@ export default function Customers() {
                     >
                       Edit
                     </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -279,6 +335,57 @@ export default function Customers() {
           </table>
         )}
       </div>
+
+      {assetsCustomer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-5 flex items-center justify-between gap-4">
+              <h2 className="text-2xl font-bold text-white">{assetsCustomer.name} - Current Assets</h2>
+              <button
+                type="button"
+                onClick={() => setAssetsCustomer(null)}
+                className="rounded-full border border-gray-300 px-3 py-1 text-sm text-gray-700 hover:border-gray-500"
+              >
+                Close
+              </button>
+            </div>
+            {assetsLoading ? (
+              <p className="py-6 text-center text-gray-300">Loading customer assets...</p>
+            ) : assetsError ? (
+              <p className="py-6 text-center text-red-400" role="alert">{assetsError}</p>
+            ) : ownedBoats.length === 0 ? (
+              <p className="py-6 text-center text-gray-300">No boats are currently attached to this customer.</p>
+            ) : (
+              <div className="space-y-4">
+                {ownedBoats.map(boat => {
+                  const attachedEngines = customerEngines.filter(engine => engine.current_boat_id === boat.id);
+                  const boatDescription = [
+                    boat.registration_number,
+                    [boat.make, boat.model].filter(Boolean).join(' '),
+                    [boat.primary_color, boat.secondary_color].filter(Boolean).join(' / '),
+                  ].filter(Boolean);
+                  return (
+                    <section key={boat.id} className="rounded-lg border border-gray-700 p-4">
+                      <h3 className="font-semibold text-white">{boatDescription.join(' - ')}</h3>
+                      {attachedEngines.length > 0 ? (
+                        <ul className="mt-2 space-y-1 text-sm text-gray-300">
+                          {attachedEngines.map(engine => (
+                            <li key={engine.id}>
+                              Engine: {[engine.make || 'Unknown make', engine.horsepower ? `${engine.horsepower} HP` : null, engine.engine_type].filter(Boolean).join(' - ')}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-2 text-sm text-gray-400">No engines currently attached.</p>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
