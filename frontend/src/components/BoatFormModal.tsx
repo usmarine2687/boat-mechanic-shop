@@ -111,7 +111,8 @@ export default function BoatFormModal({
 
   const attachedEngines = engines.filter(engine => engine.current_boat_id === currentBoat?.id);
   const availableEngines = engines.filter(engine =>
-    engine.current_boat_id == null && engine.status.toLowerCase() !== 'sold'
+    engine.current_boat_id == null
+    && !['sold', 'ordered'].includes(engine.status.toLowerCase())
   );
   const slotsRemaining = Math.max(0, MAX_ENGINES_PER_BOAT - attachedEngines.length);
 
@@ -207,13 +208,9 @@ export default function BoatFormModal({
 
   const createAndAttachEngine = async () => {
     if (!currentBoat || slotsRemaining === 0) return;
-    if (!newEngine.serial_number.trim()) {
-      setEngineError('Enter an engine serial number before creating it.');
-      return;
-    }
 
     const payload: EngineCreate = {
-      serial_number: newEngine.serial_number.trim(),
+      serial_number: newEngine.serial_number.trim() || null,
       engine_type: newEngine.engine_type,
       make: newEngine.make || null,
       model: newEngine.model || null,
@@ -417,7 +414,7 @@ export default function BoatFormModal({
                 <div className="grid grid-cols-1 gap-3 rounded-lg bg-gray-100 p-3 md:grid-cols-2">
                   <input
                     type="text"
-                    placeholder="Serial Number"
+                    placeholder="Serial Number (optional)"
                     value={newEngine.serial_number}
                     onChange={event => setNewEngine(previous => ({ ...previous, serial_number: event.target.value }))}
                     className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"

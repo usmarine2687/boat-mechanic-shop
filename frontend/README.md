@@ -29,6 +29,11 @@ npm run dev
 
 The application will be available at `http://localhost:5173`
 
+Run focused supplier-parser regression tests with:
+```bash
+npm run test:parsers
+```
+
 ## Build for Production
 
 ```bash
@@ -50,6 +55,7 @@ src/
     ├── Customers.tsx      # Customer management
     ├── Boats.tsx          # Boat registration and management
     ├── Engines.tsx        # Engine management
+    ├── EngineStock.tsx   # Bulk engine orders and new stock
     ├── Parts.tsx          # Parts inventory management
     ├── Repairs.tsx        # Repair job listing
     └── RepairForm.tsx     # Create/edit repair jobs with invoice preview
@@ -76,8 +82,27 @@ src/
 - Track engine specifications (serial number, horsepower)
 - Record current boat installation
 
+### New Engine Stock
+- Scan supplier engine order PDFs and common image formats using a local Ollama vision model
+- Watch a selected local folder for newly added documents while the desktop app is running; detected files are queued for review and are not imported automatically
+- Watched-folder settings and pending document references persist across app restarts; only new files placed directly in the folder are detected
+- Review and correct supplier, invoice, cost, and engine-line fields before saving an order; purchase costs are recorded as distributor expenses
+- Receive ordered engines individually and group stock by model and serial number
+- Add pre-existing new engines to in-stock inventory manually
+- On Windows, select **Set Up Local AI Scanner** in **Settings > AI & Scanner**; the app downloads its own runtime and model with progress. Configure the watch folder and optional archive there. Invoice images are sent only to the app-managed local service. Review all extracted suggestions and highlighted line-total discrepancies before importing.
+
+### Financials
+- Record dated shop expenses by category, distributor, and employee, including taxes, shipping, parts, motor purchases, and uniform cleaning
+- Scan and review Cintas and surcharge invoices; employee numbers/names are created or matched during import, and unassigned costs remain shop costs
+- Review expense totals by distributor and category for the selected month or year, separately from repair revenue
+- Manage staff pay types and clock hourly staff in or out. Payroll uses current rates; weekly salary is prorated by calendar days divided by seven. The summary includes payroll in expenses and net profit, and shows staff-linked expenses separately without adding them twice.
+
 ### Parts Inventory
 - Maintain parts catalog with costs and selling prices
+- Scan different supplier layouts; review dealer costs, taxability, shipping, handling, LCD, distributor, and received quantities before import
+- Printed list or retail prices are suggested as selling prices. For prepaid invoices without a gross total, the review estimates the total from the extracted items and charges; verify missing values before import.
+- Record receipt costs as distributor expenses; tax paid to suppliers marks customer parts non-taxable
+- Review sublet services with a configurable markup in **Settings > Billing & Invoices** (35% by default), assign them to a repair ticket, and see their costs under **Sublet Expenses**. Engine-only freight and surcharge invoices are reviewed as shop expenses.
 - Track inventory levels
 - Categorize parts (Engine, Electrical, Steering, etc.)
 
@@ -106,7 +131,8 @@ The frontend communicates with the FastAPI backend via:
 
 - **Customers**: GET/POST/PUT `/api/customers`
 - **Boats**: GET/POST/PUT `/api/boats`
-- **Engines**: GET/POST/PUT `/api/engines`, POST `/api/engine-movements`
+- **Engines**: GET/POST/PUT `/api/engines`, POST `/api/engine-movements`, GET/POST `/api/engine-orders`, POST `/api/engine-stock`
+- **Financials**: GET/POST `/api/expenses`
 - **Parts**: GET/POST/PUT `/api/parts`
 - **Repairs**: GET/POST/PUT `/api/repairs`, GET `/api/repairs/{id}/invoice`
 

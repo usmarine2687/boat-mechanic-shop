@@ -36,6 +36,46 @@ uvicorn main:app --reload
 
 The API will be available at `http://localhost:8000`
 
+## Local supplier invoice extraction
+
+In the Windows x64 desktop app, open **Settings > AI & Scanner** and select **Start / Repair Ollama
+Scanner**. The one-time setup downloads the verified Ollama runtime and
+`qwen2.5vl:7b` model (approximately 8 GB total), displays progress, and starts the
+service automatically. Allow additional disk space for unpacking and sufficient
+memory for inference. The runtime and model are stored in the `ai-scanner` folder
+inside the app's user-data directory in AppData; they are not included in the
+GitHub installer and do not modify an existing Ollama installation. The app starts
+its managed service again on subsequent launches.
+
+The desktop installer includes the Python dependencies. For a separately run
+backend or non-Windows development, install the requirements above and run a local
+Ollama service with `qwen2.5vl:7b`; automatic setup is Windows x64 only.
+
+The scanner accepts PDFs up to 10 pages and documents up to 25 MB, plus JPEG,
+PNG, WebP and BMP images. Every accepted PDF page is rendered at 300 DPI in
+memory and sent to an Ollama service on the local loopback interface. Documents
+are not sent to a cloud service. Extraction can take several minutes; model outputs are suggestions, not
+guaranteed facts. Review all fields and any highlighted exact line-total mismatch
+before importing. Missing amounts remain flagged; enter zero explicitly when
+appropriate. Existing drafts from the former OCR workflow remain available.
+
+For uniform invoices with employee subtotals, review each employee and shop fee
+separately. Repeated breakdown charges should not be imported twice. Enter the
+printed invoice total; the reviewed expenses must add up to it before approval.
+Approval matches staff by employee number or name and creates missing staff.
+
+Existing employees, mechanic rates and expense links migrate into staff records
+on startup; legacy records are retained. The timeclock stores UTC timestamps and
+rejects multiple open shifts for one staff member. Payroll summaries use current staff rates,
+while existing repair pay-rate snapshots remain unchanged.
+
+If setup fails, check internet access and disk space, then select **Start / Repair Ollama
+Scanner** again. If inference fails or times out, check available memory and try a
+shorter document. Ambiguous document types are not automatically imported.
+
+Engine Stock lets you record each unit's condition, year, and selling price. These
+fields are optional; existing units retain unknown values until edited.
+
 ## API Documentation
 
 Once the server is running, access the interactive documentation:
@@ -57,7 +97,11 @@ Once the server is running, access the interactive documentation:
 - **Customer** - Shop customers (individuals or other shops)
 - **Boat** - Vessels owned by customers
 - **Engine** - Marine engines (Inboard, Outboard, Sterndrive, PWC)
+- **EngineOrder / EngineOrderLine** - Supplier invoices and the ordered engine units on each line
+- **Expense** - Shop expenses recorded by date and category
+- **ShopEmployee** - Employees created or matched from allocated uniform expenses
 - **Part** - Inventory parts for repairs
+- **Distributor** - Parts supplier contact information
 - **Repair** - Repair jobs linking boats, customers, and parts
 
 ### Tracking
@@ -69,21 +113,27 @@ Once the server is running, access the interactive documentation:
 
 1. **Asset Management**
    - Track boats with registration numbers and ownership history
-   - Manage engines with serial numbers and types
+   - Manage engines with optional serial numbers and types
    - Record engine movements between boats
 
 2. **Repair Management**
    - Create repair jobs with descriptions and work details
    - Link repairs to specific boats and engines
-   - Track labor hours and rates
-   - Associate multiple parts with repairs
-
+   - Track labor descriptions, hours, and rates
+   - Associate multiple parts and quantities with repairs
+   - Mark repairs complete or cancelled, and delete test tickets
 3. **Parts Inventory**
-   - Maintain parts catalog with costs and prices
+   - Maintain and edit parts with costs, prices, and taxability
+   - Link similar parts and manage distributor contact information
    - Track stock levels
    - Record inventory movements
 
-4. **Invoice Generation**
+4. **Engine Stock and Expenses**
+   - Save supplier orders separately from existing boat engines
+   - Track each engine as ordered or in stock, with serial numbers attached to its model
+   - Record shop expenses independently from repair revenue
+
+5. **Invoice Generation**
    - Generate professional PDF invoices
    - Include customer, boat, engine, repair, and parts information
    - Automatic calculation of totals with tax
@@ -108,23 +158,44 @@ Once the server is running, access the interactive documentation:
 - `GET /api/engines` - List engines
 - `PUT /api/engines/{id}` - Update engine
 - `POST /api/engine-movements` - Record engine movement
+- `POST /api/engine-orders` - Save a reviewed supplier order
+- `GET /api/engine-orders` - List supplier orders and their engine units
+- `POST /api/engine-stock` - Add pre-existing engines to in-stock inventory
+- `POST /api/engine-stock/{id}/receive` - Receive one ordered engine
+
+### Financials
+- `POST /api/expenses` - Record a shop expense
+- `POST /api/expenses/import` - Import reviewed expenses and employee allocations
+- `GET /api/expenses` - List expenses
+- `GET /api/employees` - List shop employees
 
 ### Parts
 - `POST /api/parts` - Create part
 - `GET /api/parts/{id}` - Get part
 - `GET /api/parts` - List parts
 - `PUT /api/parts/{id}` - Update part
+- `GET /api/parts/{id}/links` - List linked parts
+- `POST /api/parts/{id}/links/{linked_id}` - Link similar parts
+- `DELETE /api/parts/{id}/links/{linked_id}` - Unlink parts
+
+### Distributors
+- `POST /api/distributors` - Add distributor
+- `GET /api/distributors` - List distributors
+- `PUT /api/distributors/{id}` - Update distributor
 
 ### Repairs
 - `POST /api/repairs` - Create repair
 - `GET /api/repairs/{id}` - Get repair
 - `GET /api/repairs` - List repairs
 - `PUT /api/repairs/{id}` - Update repair
+- `DELETE /api/repairs/{id}` - Permanently delete repair and its part associations
 - `GET /api/repairs/{id}/invoice` - Generate PDF invoice
 
 ## Development Notes
 
 - All monetary values are stored as floats (consider using Decimal for production)
-- Tax calculations use the tax_rate percentage from the repair record
+- Engine orders and expenses use additive tables; existing engine and repair records are retained
+- Distributor and employee links on expenses are optional; imported invoices create missing distributors and employee records as needed
+- Tax calculations use the repair tax rate for labor and taxable parts; non-taxable parts are excluded
 - PDF generation uses ReportLab for professional formatting
 - The system automatically calculates totals when repairs are created or updated

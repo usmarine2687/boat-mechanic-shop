@@ -15,6 +15,7 @@ const STATUSES = [
   { label: 'Awaiting Payment', value: 'AWAITING_PAYMENT' },
   { label: 'Awaiting Pickup', value: 'AWAITING_PICKUP' },
   { label: 'Complete', value: 'COMPLETE' },
+  { label: 'Cancelled', value: 'CANCELLED' },
 ];
 
 function formatRepairDate(value?: string | null): string {
@@ -97,9 +98,11 @@ export default function Repairs() {
     try {
       const shopInfo = await window.appConfig?.getShopInfo?.();
       if (!shopInfo) {
-        throw new Error('Shop information is unavailable. Save it using the Shop button before generating an invoice.');
+        throw new Error('Shop information is unavailable. Save it in Settings before generating an invoice.');
       }
-      const response = await repairAPI.generateInvoice(repairId, shopInfo);
+      if (!window.appConfig?.getBillingSettings) throw new Error('Billing settings are unavailable.');
+      const billing = await window.appConfig.getBillingSettings();
+      const response = await repairAPI.generateInvoice(repairId, shopInfo, billing.invoiceFooterNote);
       const url = window.URL.createObjectURL(response.data);
       const link = document.createElement('a');
       link.href = url;
@@ -125,6 +128,7 @@ export default function Repairs() {
       case 'awaiting payment': return 'bg-pink-100 text-pink-800';
       case 'awaiting pickup': return 'bg-indigo-100 text-indigo-800';
       case 'complete': return 'bg-green-100 text-green-800';
+      case 'cancelled': return 'bg-gray-200 text-gray-700';
       default: return 'bg-gray-100 text-gray-800';
     }
   };
@@ -135,7 +139,19 @@ export default function Repairs() {
       setRepairs(prev => prev.map(repair => repair.id === repairId ? { ...repair, ...response.data, ...patch } : repair));
     } catch (err) {
       console.error('Error updating repair status:', err);
-      alert('Error updating repair');
+      const detail: unknown = axios.isAxiosError(err) ? err.response?.data?.detail : null;
+      alert(typeof detail === 'string' ? detail : 'Error updating repair');
+    }
+  };
+
+  const deleteRepair = async (repairId: number, jobNumber: string) => {
+    if (!window.confirm(`Permanently delete ticket ${jobNumber}? This cannot be undone.`)) return;
+    try {
+      await repairAPI.delete(repairId);
+      setRepairs(previous => previous.filter(repair => repair.id !== repairId));
+    } catch (err) {
+      console.error('Error deleting repair:', err);
+      alert('Unable to delete this ticket. Please try again.');
     }
   };
 
@@ -273,7 +289,9 @@ export default function Repairs() {
                       list="repair-mechanic-options"
                     />
                   </td>
-                  <td className="px-6 py-3 font-semibold">${repair.total.toFixed(2)}</td>
+                  <td className="px-6 py-3 font-semibold">${repair.total.toFixed(2)}
+                    <div className="text-xs font-normal text-gray-300">{repair.payment_status} · Due ${(repair.balance_cents / 100).toFixed(2)}</div>
+                  </td>
                   <td className="px-6 py-3 text-sm text-gray-600">{repair.job_number}</td>
                   <td className="px-6 py-3 space-x-2">
                     <button
@@ -287,6 +305,12 @@ export default function Repairs() {
                       className="px-3 py-1 bg-green-500 text-white rounded hover:bg-green-600 text-sm"
                     >
                       Invoice
+                    </button>
+                    <button
+                      onClick={() => deleteRepair(repair.id, repair.job_number)}
+                      className="px-3 py-1 bg-red-600 text-white rounded hover:bg-red-700 text-sm"
+                    >
+                      Delete
                     </button>
                   </td>
                 </tr>

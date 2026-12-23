@@ -2,6 +2,9 @@
 node_modules
 dist
 dist-ssr
+public/ocr/
+public/tessdata/
+public/pdfjs/
 *.local
 
 # environment files

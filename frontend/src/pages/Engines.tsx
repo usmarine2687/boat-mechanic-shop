@@ -3,13 +3,14 @@ import { engineAPI, boatAPI } from '../api';
 
 interface Engine {
   id: number;
-  serial_number: string;
+  serial_number?: string | null;
   engine_type: string;
   make?: string | null;
   model?: string | null;
   horsepower?: string | null;
   current_boat_id?: number | null;
   status: string;
+  sold_customer_name?: string | null;
 }
 
 interface Boat {
@@ -45,7 +46,9 @@ export default function Engines() {
   const loadEngines = async () => {
     try {
       const res = await engineAPI.list();
-      setEngines(res.data);
+      setEngines(res.data.filter(engine =>
+        !['ordered', 'in_stock', 'reserved'].includes(engine.status.toLowerCase())
+      ));
     } catch (err) {
       console.error('Error loading engines:', err);
     } finally {
@@ -104,7 +107,7 @@ export default function Engines() {
   const openEditForm = (engine: Engine) => {
     setEditingId(engine.id);
     setFormData({
-      serial_number: engine.serial_number,
+      serial_number: engine.serial_number || '',
       engine_type: engine.engine_type,
       make: engine.make || '',
       model: engine.model || '',
@@ -143,14 +146,13 @@ export default function Engines() {
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-sm font-semibold text-gray-700">Serial number</label>
+                  <label className="mb-1 block text-sm font-semibold text-gray-700">Serial number (optional)</label>
                   <input
                     type="text"
                     name="serial_number"
                     placeholder="Serial Number"
                     value={formData.serial_number}
                     onChange={handleInputChange}
-                    required
                     className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
                   />
                 </div>
@@ -260,7 +262,7 @@ export default function Engines() {
             <tbody className="divide-y divide-gray-200">
               {engines.map(engine => (
                 <tr key={engine.id} className="hover:bg-gray-50">
-                  <td className="px-6 py-3 font-semibold">{engine.serial_number}</td>
+                  <td className="px-6 py-3 font-semibold">{engine.serial_number || 'N/A'}</td>
                   <td className="px-6 py-3">{engine.engine_type}</td>
                   <td className="px-6 py-3">{[engine.make, engine.model].filter(Boolean).join(' ') || '-'}</td>
                   <td className="px-6 py-3">{engine.horsepower || '-'}</td>
@@ -273,12 +275,14 @@ export default function Engines() {
                     }`}>
                       {engine.status}
                     </span>
+                    {engine.sold_customer_name && <div className="mt-1 text-xs text-gray-300">Customer: {engine.sold_customer_name}</div>}
                   </td>
                   <td className="px-6 py-3">
                     <button
                       type="button"
+                      disabled={engine.status.toLowerCase() === 'sold'}
                       onClick={() => openEditForm(engine)}
-                      className="rounded-md border border-gray-300 bg-white px-3 py-1 text-sm text-gray-700 hover:border-blue-500 hover:text-blue-600"
+                      className="rounded-md border border-gray-300 bg-white px-3 py-1 text-sm text-gray-700 hover:border-blue-500 hover:text-blue-600 disabled:opacity-40"
                     >
                       Edit
                     </button>

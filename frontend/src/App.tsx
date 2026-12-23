@@ -2,12 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom';
 import './index.css';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import DocumentWatchProcessor from './components/DocumentWatchProcessor';
+import SettingsPanels, { type SettingsTab } from './components/SettingsPanels';
+import WhatsNewModal from './components/WhatsNewModal';
 
 // Pages
 import Dashboard from './pages/Dashboard';
 import Customers from './pages/Customers';
 import Boats from './pages/Boats';
 import Engines from './pages/Engines';
+import EngineStock from './pages/EngineStock';
 import Parts from './pages/Parts';
 import Repairs from './pages/Repairs';
 import RepairForm from './pages/RepairForm';
@@ -37,6 +41,7 @@ function App() {
   const [shopInfo, setShopInfo] = useState<ShopInfo>(defaultShopInfo);
   const [shopInfoDraft, setShopInfoDraft] = useState<ShopInfo>(defaultShopInfo);
   const [showShopInfoPrompt, setShowShopInfoPrompt] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('profile');
   const [shopInfoError, setShopInfoError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -84,6 +89,7 @@ function App() {
   return (
     <ErrorBoundary>
       <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <DocumentWatchProcessor />
         <div className="min-h-screen bg-[#0f0f0f] text-white">
           <header
             className="sticky top-0 z-40 border-b border-gray-800 bg-[#0b1220]/95 shadow-[0_1px_0_rgba(148,163,184,0.1)] backdrop-blur-sm"
@@ -109,6 +115,7 @@ function App() {
                   <Link to="/customers" className="rounded-full border border-slate-700 bg-slate-900/70 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-200 transition hover:border-blue-500 hover:text-white">Customers</Link>
                   <Link to="/boats" className="rounded-full border border-slate-700 bg-slate-900/70 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-200 transition hover:border-blue-500 hover:text-white">Boats</Link>
                   <Link to="/engines" className="rounded-full border border-slate-700 bg-slate-900/70 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-200 transition hover:border-blue-500 hover:text-white">Engines</Link>
+                  <Link to="/engine-stock" className="rounded-full border border-slate-700 bg-slate-900/70 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-200 transition hover:border-blue-500 hover:text-white">Engine Stock</Link>
                   <Link to="/parts" className="rounded-full border border-slate-700 bg-slate-900/70 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-200 transition hover:border-blue-500 hover:text-white">Parts</Link>
                   <Link to="/repairs" className="rounded-full border border-slate-700 bg-slate-900/70 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-200 transition hover:border-blue-500 hover:text-white">Repairs</Link>
                 </nav>
@@ -118,12 +125,14 @@ function App() {
                   onClick={() => {
                     setShopInfoError(null);
                     setShopInfoDraft(shopInfo);
+                    setSettingsTab('profile');
                     setShowShopInfoPrompt(true);
                   }}
-                  className="rounded-full border border-slate-700 bg-slate-900/70 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-200 transition hover:border-blue-500 hover:text-white"
+                  className="rounded-full border border-slate-700 bg-slate-900/70 px-2.5 py-1 text-lg text-slate-200 transition hover:border-blue-500 hover:text-white"
                   style={appRegionStyle('no-drag')}
+                  aria-label="Settings"
                 >
-                  Shop
+                  ⚙
                 </button>
 
                 <div className="ml-1 flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900/70 p-1">
@@ -161,7 +170,15 @@ function App() {
 
           {showShopInfoPrompt && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
-              <form onSubmit={saveShopInfo} className="max-h-[90vh] w-full max-w-md space-y-3 overflow-y-auto rounded-2xl border border-gray-700 bg-[#111827] p-5 shadow-2xl">
+              <div role="dialog" aria-modal="true" aria-label="Settings" className="max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl border border-gray-700 bg-[#111827] p-5 shadow-2xl">
+                <div className="flex items-center justify-between"><h2 className="text-xl font-bold">Settings</h2>
+                  <button type="button" aria-label="Close settings" onClick={() => setShowShopInfoPrompt(false)} className="text-2xl text-gray-300">×</button></div>
+                <nav aria-label="Settings sections" className="flex flex-wrap gap-2">
+                  {([['profile', 'Shop Profile'], ['scanner', 'AI & Scanner'], ['billing', 'Billing & Invoices'], ['data', 'Data & Updates']] as const).map(([key, label]) =>
+                    <button key={key} type="button" onClick={() => setSettingsTab(key)} aria-pressed={settingsTab === key}
+                      className={`rounded-lg px-3 py-2 text-sm ${settingsTab === key ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-300'}`}>{label}</button>)}
+                </nav>
+                {settingsTab === 'profile' ? <form onSubmit={saveShopInfo} className="space-y-3">
                 <div>
                   <h2 className="text-xl font-bold text-white">Shop Information</h2>
                   <p className="mt-1 text-sm text-gray-300">These details appear on invoices and identify this shop.</p>
@@ -237,17 +254,20 @@ function App() {
                     Save
                   </button>
                 </div>
-              </form>
+              </form> : <SettingsPanels key={settingsTab} tab={settingsTab} />}
+              </div>
             </div>
           )}
 
+          <WhatsNewModal />
           <main className="mx-auto max-w-7xl px-4 py-8">
             <Routes>
-              <Route path="/" element={<Dashboard />} />
+              <Route path="/" element={<Dashboard onOpenScannerSettings={() => { setSettingsTab('scanner'); setShowShopInfoPrompt(true); }} />} />
               <Route path="/financials" element={<Financials />} />
               <Route path="/customers" element={<Customers />} />
               <Route path="/boats" element={<Boats />} />
               <Route path="/engines" element={<Engines />} />
+              <Route path="/engine-stock" element={<EngineStock />} />
               <Route path="/parts" element={<Parts />} />
               <Route path="/repairs" element={<Repairs />} />
               <Route path="/repairs/intake" element={<RepairIntakeSheet />} />

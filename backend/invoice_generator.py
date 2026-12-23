@@ -144,6 +144,8 @@ def generate_repair_invoice_pdf(repair_data: dict) -> BytesIO:
     elements.append(Paragraph("REPAIR DETAILS", heading_style))
     elements.append(Paragraph(f"<b>Type:</b> {repair.get('repair_type', 'General Repair')}", normal_style))
     elements.append(Paragraph(f"<b>Description:</b><br/>{repair['description']}", normal_style))
+    if repair.get('labor_description'):
+        elements.append(Paragraph(f"<b>Labor:</b><br/>{repair['labor_description']}", normal_style))
     if repair.get('notes'):
         elements.append(Paragraph(f"<b>Notes:</b><br/>{repair['notes']}", normal_style))
     elements.append(Spacer(1, 0.1*inch))
@@ -151,6 +153,19 @@ def generate_repair_invoice_pdf(repair_data: dict) -> BytesIO:
     # Line items table
     line_items = []
     line_items.append(['Description', 'Qty', 'Unit Price', 'Amount'])
+    for sale in repair_data.get('engine_sales', []):
+        details = ' '.join(str(value) for value in (
+            sale.get('condition'), sale.get('year'), sale.get('make'), sale.get('model'),
+        ) if value)
+        if sale.get('horsepower'):
+            details += f" {sale['horsepower']} HP"
+        if sale.get('serial_number'):
+            details += f" Serial # {sale['serial_number']}"
+        line_items.append([Paragraph(escape(f"Engine Sale: {details}"), normal_style), '1', f"${sale['price']:.2f}", f"${sale['price']:.2f}"])
+        if sale.get('trade_in'):
+            old_serial = f" Serial # {sale['old_serial_number']}" if sale.get('old_serial_number') else ''
+            line_items.append([Paragraph(escape(f"Engine Trade-In{old_serial}"), normal_style), '1',
+                               f"-${sale['trade_in']:.2f}", f"-${sale['trade_in']:.2f}"])
     
     # Labor
     if repair.get('labor_hours') and repair.get('labor_rate'):
@@ -162,14 +177,17 @@ def generate_repair_invoice_pdf(repair_data: dict) -> BytesIO:
             f"${labor_amount:.2f}"
         ])
     
-    # Parts
-    for part in parts:
-        line_items.append([
-            part['name'],
-            '1',
-            f"${part['selling_price']:.2f}",
-            f"${part['selling_price']:.2f}"
-        ])
+    for sublet in (False, True):
+        group = [part for part in parts if (part.get('is_stockable', True) is False) == sublet]
+        if sublet and group:
+            line_items.append(["Sublet / Outsourced Services", "", "", ""])
+        for part in group:
+            line_items.append([
+                part['name'],
+                str(part.get('quantity', 1)),
+                f"${part['selling_price']:.2f}",
+                f"${part['selling_price'] * part.get('quantity', 1):.2f}"
+            ])
     
     items_table = Table(line_items, colWidths=[3.5*inch, 0.5*inch, 1*inch, 1*inch])
     items_table.setStyle(TableStyle([
@@ -190,11 +208,15 @@ def generate_repair_invoice_pdf(repair_data: dict) -> BytesIO:
     
     # Totals
     totals_data = [
-        ['', 'Subtotal:', f"${repair['parts_subtotal'] + repair['labor_subtotal']:.2f}"],
+        ['', 'Subtotal:', f"${repair['parts_subtotal'] + repair['labor_subtotal'] + repair.get('engine_subtotal', 0):.2f}"],
         ['', 'Tax Rate:', f"{repair['tax_rate']:.2f}%"],
         ['', 'Tax Amount:', f"${repair['tax_amount']:.2f}"],
-        ['', 'TOTAL DUE:', f"${repair['total']:.2f}"],
+        ['', 'Invoice total:', f"${repair['total']:.2f}"],
     ]
+    for payment in repair_data.get('payments', []):
+        sign = '+' if payment['is_refund'] else '-'
+        totals_data.append(['', f"{payment['kind']} {payment['date']}:", f"{sign}${payment['amount']:.2f}"])
+    totals_data.append(['', 'TOTAL DUE:', f"${repair.get('balance', repair['total']):.2f}"])
     
     totals_table = Table(totals_data, colWidths=[3.5*inch, 1.2*inch, 1.3*inch])
     totals_table.setStyle(TableStyle([
@@ -209,6 +231,10 @@ def generate_repair_invoice_pdf(repair_data: dict) -> BytesIO:
     ]))
     
     elements.append(totals_table)
+    footer = str(shop.get('invoice_footer_note') or '').strip()
+    if footer:
+        elements.append(Spacer(1, 0.2*inch))
+        elements.append(Paragraph(escape(footer).replace('\n', '<br/>'), normal_style))
     
     # Build PDF
     doc.build(elements)

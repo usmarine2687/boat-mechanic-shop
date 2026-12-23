@@ -29,7 +29,7 @@ jobs:
           $buildPath = Join-Path $buildRoot 'build'
           $specPath = Join-Path $buildRoot 'spec'
           New-Item -ItemType Directory -Path $buildPath, $specPath -Force | Out-Null
-          python -m PyInstaller --noconfirm --clean --onefile --name boat-mechanic-shop-backend --distpath . --workpath $buildPath --specpath $specPath --collect-all uvicorn --collect-all fastapi --collect-all sqlalchemy --collect-all reportlab main.py
+          python -m PyInstaller --noconfirm --clean --onefile --name boat-mechanic-shop-backend --distpath . --workpath $buildPath --specpath $specPath --collect-all uvicorn --collect-all fastapi --collect-all sqlalchemy --collect-all reportlab --collect-all pymupdf --collect-all PIL main.py
 
       - name: Verify standalone backend starts
         working-directory: backend

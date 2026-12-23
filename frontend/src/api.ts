@@ -4,8 +4,16 @@ import type {
   BoatCreate,
   Customer,
   CustomerCreate,
+  Distributor,
+  DistributorCreate,
   Engine,
   EngineCreate,
+  EngineOrder,
+  EngineOrderCreate,
+  EngineStockCreate,
+  Expense,
+  ExpenseCreate,
+  ShopEmployee,
   Mechanic,
   MechanicCreate,
   Part,
@@ -13,6 +21,9 @@ import type {
   Repair,
   RepairCreate,
   ShopInfo,
+  Staff,
+  StaffInput,
+  TimeEntry,
 } from './types';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
@@ -25,6 +36,20 @@ const api = axios.create({
     'Content-Type': 'application/json',
   },
 });
+
+export const invoiceVisionAPI = {
+  extract: (file: File) => api.post<import('./utils/visionInvoice').VisionInvoice>(
+    '/invoice-vision/extract', file, {
+      headers: { 'Content-Type': 'application/octet-stream' },
+      timeout: 0,
+    },
+  ),
+  validate: (lines: import('./utils/visionInvoice').VisionLineAmounts[]) =>
+    api.post<Array<'match' | 'mismatch' | 'missing'>>(
+      '/invoice-vision/validate',
+      lines.map(({ qty, unit_price, line_total }) => ({ qty, unit_price, line_total })),
+    ),
+};
 
 // Add request logging
 api.interceptors.request.use(
@@ -79,6 +104,46 @@ export const engineAPI = {
     api.post('/engine-movements', data),
 };
 
+export const engineStockAPI = {
+  create: (data: EngineStockCreate) => api.post<Engine[]>('/engine-stock', data),
+  receive: (id: number) => api.post<Engine>(`/engine-stock/${id}/receive`),
+};
+
+export const engineOrderAPI = {
+  create: (data: EngineOrderCreate) => api.post<EngineOrder>('/engine-orders', data),
+  list: (skip: number = 0, limit: number = 100) =>
+    api.get<EngineOrder[]>('/engine-orders', { params: { skip, limit } }),
+};
+
+export const expenseAPI = {
+  create: (data: ExpenseCreate) => api.post<Expense>('/expenses', data),
+  import: (data: {
+    items: Array<ExpenseCreate & {
+      distributor_name?: string | null;
+      employee_number?: string | null;
+      employee_name?: string | null;
+    }>;
+  }) => api.post<Expense[]>('/expenses/import', data),
+  list: (skip: number = 0, limit: number = 1000) =>
+    api.get<Expense[]>('/expenses', { params: { skip, limit } }),
+};
+
+export const employeeAPI = {
+  list: () => api.get<ShopEmployee[]>('/employees'),
+};
+
+export const staffAPI = {
+  list: () => api.get<Staff[]>('/staff'),
+  create: (data: StaffInput) => api.post<Staff>('/staff', data),
+  update: (id: number, data: StaffInput) => api.put<Staff>(`/staff/${id}`, data),
+};
+
+export const timeclockAPI = {
+  list: (start?: string, end?: string) => api.get<TimeEntry[]>('/time-entries', { params: { start, end } }),
+  clockIn: (staff_id: number) => api.post<TimeEntry>('/time-entries/clock-in', { staff_id }),
+  clockOut: (staff_id: number) => api.post<TimeEntry>('/time-entries/clock-out', { staff_id }),
+};
+
 // Parts
 export const partAPI = {
   create: (data: PartCreate) => api.post<Part>('/parts', data),
@@ -86,6 +151,36 @@ export const partAPI = {
   list: (skip: number = 0, limit: number = 100) => 
     api.get<Part[]>('/parts', { params: { skip, limit } }),
   update: (id: number, data: Partial<PartCreate>) => api.put<Part>(`/parts/${id}`, data),
+  linked: (id: number) => api.get<Part[]>(`/parts/${id}/links`),
+  link: (id: number, linkedPartId: number) => api.post(`/parts/${id}/links/${linkedPartId}`),
+  unlink: (id: number, linkedPartId: number) => api.delete(`/parts/${id}/links/${linkedPartId}`),
+  importReceipt: (data: {
+    distributor_name: string;
+    invoice_number?: string | null;
+    invoice_date?: string | null;
+    shipping_amount?: number;
+    handling_amount?: number;
+    lcd_amount?: number;
+    tax_amount?: number;
+    line_items: Array<{
+      part_number: string;
+      name: string;
+      description?: string | null;
+      category?: string | null;
+      quantity: number;
+      unit_cost: number;
+      selling_price: number;
+      is_taxable: boolean;
+      is_stockable: boolean;
+      repair_id?: number | null;
+    }>;
+  }) => api.post<{ distributor: { id: number; name: string }; imported_part_ids: number[] }>('/parts/import', data),
+};
+
+export const distributorAPI = {
+  create: (data: DistributorCreate) => api.post<Distributor>('/distributors', data),
+  list: () => api.get<Distributor[]>('/distributors'),
+  update: (id: number, data: Partial<DistributorCreate>) => api.put<Distributor>(`/distributors/${id}`, data),
 };
 
 // Mechanics
@@ -103,12 +198,18 @@ export const repairAPI = {
   list: (skip: number = 0, limit: number = 100) => 
     api.get<Repair[]>('/repairs', { params: { skip, limit } }),
   update: (id: number, data: Partial<RepairCreate>) => api.put<Repair>(`/repairs/${id}`, data),
-  generateInvoice: (id: number, shopInfo: ShopInfo) => api.get(`/repairs/${id}/invoice`, {
+  payment: (id: number, data: { kind: 'payment' | 'refund'; amount_cents: number; payment_date: string; notes: string | null; idempotency_key: string }) =>
+    api.post<Repair>(`/repairs/${id}/payments`, data),
+  voidPayment: (id: number, paymentId: number, data: { payment_date: string; notes: string; idempotency_key: string }) =>
+    api.post<Repair>(`/repairs/${id}/payments/${paymentId}/void`, data),
+  delete: (id: number) => api.delete(`/repairs/${id}`),
+  generateInvoice: (id: number, shopInfo: ShopInfo, footerNote = '') => api.get(`/repairs/${id}/invoice`, {
     params: {
       shop_name: shopInfo.name,
       shop_address: shopInfo.address,
       shop_phone: shopInfo.phone,
       shop_email: shopInfo.email,
+      invoice_footer_note: footerNote,
     },
     responseType: 'blob',
   }),

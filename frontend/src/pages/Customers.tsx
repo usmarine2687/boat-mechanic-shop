@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { boatAPI, customerAPI, engineAPI } from '../api';
+import { formatPhoneInput, formatPhoneNumber } from '../format';
 
 interface Customer {
   id: number;
@@ -27,7 +28,7 @@ interface CustomerBoat {
 
 interface CustomerEngine {
   id: number;
-  serial_number: string;
+  serial_number?: string | null;
   make?: string | null;
   model?: string | null;
   horsepower?: string | null;
@@ -53,6 +54,8 @@ export default function Customers() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [formData, setFormData] = useState(emptyForm);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<'name' | 'phone'>('name');
   const [assetsCustomer, setAssetsCustomer] = useState<Customer | null>(null);
   const [customerBoats, setCustomerBoats] = useState<CustomerBoat[]>([]);
   const [customerEngines, setCustomerEngines] = useState<CustomerEngine[]>([]);
@@ -153,6 +156,20 @@ export default function Customers() {
   };
 
   const ownedBoats = customerBoats.filter(boat => boat.owner_id === assetsCustomer?.id);
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const searchDigits = searchQuery.replace(/\D/g, '');
+  const visibleCustomers = customers
+    .filter(customer =>
+      customer.name.toLowerCase().includes(normalizedSearch)
+      || (searchDigits.length > 0 && (customer.phone || '').replace(/\D/g, '').includes(searchDigits))
+    )
+    .sort((left, right) => {
+      if (sortBy === 'phone') {
+        return (left.phone || '').replace(/\D/g, '').localeCompare((right.phone || '').replace(/\D/g, ''))
+          || left.name.localeCompare(right.name);
+      }
+      return left.name.localeCompare(right.name);
+    });
 
   return (
     <div className="space-y-6">
@@ -219,7 +236,7 @@ export default function Customers() {
                   name="phone"
                   placeholder="Phone"
                   value={formData.phone}
-                  onChange={handleInputChange}
+                  onChange={(event) => setFormData(prev => ({ ...prev, phone: formatPhoneInput(event.target.value) }))}
                   className="w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
                 />
                 <input
@@ -286,11 +303,35 @@ export default function Customers() {
         </div>
       )}
 
+      <div className="flex flex-wrap items-center gap-3 rounded-lg bg-white p-4 shadow-lg">
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={event => setSearchQuery(event.target.value)}
+          placeholder="Search by name or phone"
+          aria-label="Search customers by name or phone"
+          className="min-w-[220px] flex-1 rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+        />
+        <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+          Sort by
+          <select
+            value={sortBy}
+            onChange={event => setSortBy(event.target.value as 'name' | 'phone')}
+            className="rounded-lg border border-gray-300 px-3 py-2 text-gray-900"
+          >
+            <option value="name">Name</option>
+            <option value="phone">Phone</option>
+          </select>
+        </label>
+      </div>
+
       <div className="overflow-hidden rounded-lg bg-white shadow-lg">
         {loading ? (
           <p className="p-6 text-center text-gray-500">Loading customers...</p>
         ) : customers.length === 0 ? (
           <p className="p-6 text-center text-gray-500">No customers yet</p>
+        ) : visibleCustomers.length === 0 ? (
+          <p className="p-6 text-center text-gray-500">No customers match your search</p>
         ) : (
           <table className="w-full">
             <thead className="bg-primary text-white">
@@ -304,12 +345,12 @@ export default function Customers() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200">
-              {customers.map(customer => (
+              {visibleCustomers.map(customer => (
                 <tr key={customer.id} className="hover:bg-gray-50">
                   <td className="px-6 py-3">{customer.name}</td>
                   <td className="px-6 py-3">{formatCustomerType(customer.type)}</td>
                   <td className="px-6 py-3">{customer.email || '-'}</td>
-                  <td className="px-6 py-3">{customer.phone || '-'}</td>
+                  <td className="px-6 py-3">{formatPhoneNumber(customer.phone) || '-'}</td>
                   <td className="px-6 py-3">{customer.city || '-'}</td>
                   <td className="px-6 py-3">
                     <div className="flex flex-wrap gap-2">

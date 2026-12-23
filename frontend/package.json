@@ -1,7 +1,7 @@
 {
   "name": "boat-mechanic-shop-frontend",
   "private": true,
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Desktop application for boat mechanic shop management",
   "author": "Boat Mechanic Shop",
   "type": "module",
@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "test:parsers": "node --test tests/*.test.mjs",
     "preview": "vite preview",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "electron": "vite && electron .",

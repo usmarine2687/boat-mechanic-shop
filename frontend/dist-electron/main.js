@@ -39,12 +39,18 @@ const path = __importStar(require("path"));
 const os = __importStar(require("os"));
 const fs = __importStar(require("fs"));
 const http = __importStar(require("http"));
+const crypto_1 = require("crypto");
+const promises_1 = require("stream/promises");
 const electron_updater_1 = require("electron-updater");
+const aiScanner_1 = require("./aiScanner");
+const archiveDocument_1 = require("./archiveDocument");
 let mainWindow = null;
 let splashWindow = null;
 let splashPageLoaded = false;
 let splashStatus = 'Initializing...';
 let backendProcess = null;
+let aiScanner = null;
+let aiScannerUnavailable = null;
 let isQuittingApp = false;
 let updateState = {
     availableVersion: null,
@@ -71,6 +77,62 @@ process.on('uncaughtException', (error) => {
     logIt(error.stack || '');
 });
 const settingsFilePath = path.join(electron_1.app.getPath('userData'), 'boat-mechanic-shop-settings.json');
+const backupToken = (0, crypto_1.randomUUID)();
+function getWatchedDocumentMetadata(document) {
+    return {
+        id: document.id,
+        name: document.name,
+        mimeType: document.mimeType,
+        size: document.size,
+        addedAt: document.addedAt,
+    };
+}
+const MAX_WATCHED_DOCUMENT_SIZE = 25 * 1024 * 1024;
+const pendingWatchedDocumentsPath = path.join(electron_1.app.getPath('userData'), 'watched-document-queue.json');
+const watchedDocumentMimeTypes = {
+    '.pdf': 'application/pdf',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+    '.webp': 'image/webp',
+    '.bmp': 'image/bmp',
+};
+const pendingWatchedDocuments = new Map();
+const observedDocumentVersions = new Set();
+const stabilizingDocumentPaths = new Set();
+let documentWatcher = null;
+let documentWatchFolder = null;
+let documentWatchError = null;
+function persistPendingWatchedDocuments() {
+    fs.writeFileSync(pendingWatchedDocumentsPath, JSON.stringify(Array.from(pendingWatchedDocuments.values()), null, 2), 'utf-8');
+}
+function restorePendingWatchedDocuments() {
+    if (!fs.existsSync(pendingWatchedDocumentsPath))
+        return;
+    try {
+        const stored = JSON.parse(fs.readFileSync(pendingWatchedDocumentsPath, 'utf-8'));
+        if (!Array.isArray(stored))
+            throw new Error('Pending document queue has an invalid format.');
+        stored.forEach((value) => {
+            if (!value || typeof value !== 'object')
+                return;
+            const document = value;
+            if (typeof document.id !== 'string'
+                || typeof document.name !== 'string'
+                || typeof document.mimeType !== 'string'
+                || typeof document.size !== 'number'
+                || typeof document.addedAt !== 'string'
+                || typeof document.filePath !== 'string'
+                || typeof document.version !== 'string')
+                return;
+            pendingWatchedDocuments.set(document.id, document);
+            observedDocumentVersions.add(document.version);
+        });
+    }
+    catch (error) {
+        reportDocumentWatchError(error);
+    }
+}
 function readAppSettings() {
     try {
         if (!fs.existsSync(settingsFilePath)) {
@@ -91,6 +153,167 @@ function writeAppSettings(settings) {
     catch (error) {
         logIt(`Failed to write app settings: ${error}`);
         throw error;
+    }
+}
+function getDocumentWatchStatus() {
+    return {
+        folderPath: documentWatchFolder,
+        watching: documentWatcher !== null,
+        error: documentWatchError,
+    };
+}
+function sendDocumentWatchStatus() {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('document-watch-status-changed', getDocumentWatchStatus());
+    }
+}
+function reportDocumentWatchError(error) {
+    documentWatchError = error instanceof Error ? error.message : String(error);
+    logIt(`Document watcher: ${documentWatchError}`);
+    sendDocumentWatchStatus();
+}
+function delay(milliseconds) {
+    return new Promise(resolve => setTimeout(resolve, milliseconds));
+}
+async function waitForStableDocument(filePath) {
+    let previousSignature = '';
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+        await delay(500);
+        try {
+            const fileStats = await fs.promises.stat(filePath);
+            if (!fileStats.isFile()) {
+                throw new Error('The detected path is not a file.');
+            }
+            const signature = `${fileStats.size}:${fileStats.mtimeMs}`;
+            if (fileStats.size > 0 && signature === previousSignature) {
+                return fileStats;
+            }
+            previousSignature = signature;
+        }
+        catch (error) {
+            if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+                previousSignature = '';
+                continue;
+            }
+            throw error;
+        }
+    }
+    throw new Error('The document did not finish copying within 15 seconds.');
+}
+function queueWatchedDocument(folderPath, filename) {
+    if (!filename)
+        return;
+    const name = filename.toString();
+    if (!name || path.basename(name) !== name)
+        return;
+    const mimeType = watchedDocumentMimeTypes[path.extname(name).toLowerCase()];
+    if (!mimeType)
+        return;
+    const resolvedFolder = path.resolve(folderPath);
+    const filePath = path.resolve(resolvedFolder, name);
+    if (path.dirname(filePath) !== resolvedFolder || stabilizingDocumentPaths.has(filePath))
+        return;
+    if (!fs.existsSync(filePath))
+        return;
+    stabilizingDocumentPaths.add(filePath);
+    void (async () => {
+        try {
+            const fileStats = await waitForStableDocument(filePath);
+            if (fileStats.size > MAX_WATCHED_DOCUMENT_SIZE) {
+                throw new Error(`${name} is larger than the 25 MB scanner limit.`);
+            }
+            const version = `${filePath}:${fileStats.size}:${fileStats.mtimeMs}`;
+            if (observedDocumentVersions.has(version))
+                return;
+            const document = {
+                id: (0, crypto_1.randomUUID)(),
+                name,
+                mimeType,
+                size: fileStats.size,
+                addedAt: new Date().toISOString(),
+                filePath,
+                version,
+            };
+            observedDocumentVersions.add(version);
+            pendingWatchedDocuments.set(document.id, document);
+            try {
+                persistPendingWatchedDocuments();
+            }
+            catch (error) {
+                reportDocumentWatchError(error);
+            }
+            if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+                mainWindow.webContents.send('watched-document-added', getWatchedDocumentMetadata(document));
+            }
+        }
+        catch (error) {
+            reportDocumentWatchError(error);
+        }
+        finally {
+            stabilizingDocumentPaths.delete(filePath);
+        }
+    })();
+}
+function startDocumentWatcher(folderPath, persistSettings) {
+    documentWatcher?.close();
+    documentWatcher = null;
+    const resolvedFolder = path.resolve(folderPath);
+    const folderStats = fs.statSync(resolvedFolder);
+    if (!folderStats.isDirectory()) {
+        throw new Error('Choose a folder to watch for incoming documents.');
+    }
+    const watcher = fs.watch(resolvedFolder, (_eventType, filename) => {
+        queueWatchedDocument(resolvedFolder, filename);
+    });
+    watcher.on('error', error => {
+        if (documentWatcher === watcher)
+            documentWatcher = null;
+        watcher.close();
+        reportDocumentWatchError(error);
+    });
+    try {
+        if (persistSettings) {
+            writeAppSettings({
+                ...readAppSettings(),
+                documentWatchFolder: resolvedFolder,
+                documentWatchEnabled: true,
+            });
+        }
+    }
+    catch (error) {
+        watcher.close();
+        throw error;
+    }
+    documentWatcher = watcher;
+    documentWatchFolder = resolvedFolder;
+    documentWatchError = null;
+    sendDocumentWatchStatus();
+    return getDocumentWatchStatus();
+}
+function stopDocumentWatcher(persistSettings) {
+    documentWatcher?.close();
+    documentWatcher = null;
+    documentWatchError = null;
+    if (persistSettings) {
+        writeAppSettings({
+            ...readAppSettings(),
+            documentWatchFolder,
+            documentWatchEnabled: false,
+        });
+    }
+    sendDocumentWatchStatus();
+    return getDocumentWatchStatus();
+}
+function restoreDocumentWatcher() {
+    const settings = readAppSettings();
+    documentWatchFolder = settings.documentWatchFolder || null;
+    if (!settings.documentWatchEnabled || !documentWatchFolder)
+        return;
+    try {
+        startDocumentWatcher(documentWatchFolder, false);
+    }
+    catch (error) {
+        reportDocumentWatchError(error);
     }
 }
 function getShopInfo() {
@@ -117,6 +340,7 @@ function saveShopInfo(shopInfo) {
         throw new Error('Shop name, address, phone number, and email address are required.');
     }
     writeAppSettings({
+        ...readAppSettings(),
         businessName: savedShopInfo.name,
         businessNameConfigured: true,
         shopAddress: savedShopInfo.address,
@@ -135,7 +359,130 @@ function saveShopInfo(shopInfo) {
 electron_1.ipcMain.handle('get-shop-info', () => getShopInfo());
 electron_1.ipcMain.handle('is-shop-info-configured', () => isShopInfoConfigured());
 electron_1.ipcMain.handle('set-shop-info', (_event, shopInfo) => saveShopInfo(shopInfo));
+const defaultBillingSettings = {
+    outboardLaborRate: 100, inboardLaborRate: 120, salesTaxRate: 9.75, subletMarkupPercent: 35,
+    invoiceFooterNote: '', autoArchiveScans: false,
+};
+function getBillingSettings() {
+    return { ...defaultBillingSettings, ...readAppSettings().billingSettings };
+}
+electron_1.ipcMain.handle('get-billing-settings', () => getBillingSettings());
+electron_1.ipcMain.handle('set-billing-settings', (_event, settings) => {
+    for (const value of [settings.outboardLaborRate, settings.inboardLaborRate, settings.salesTaxRate, settings.subletMarkupPercent]) {
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < 0)
+            throw new Error('Rates must be non-negative numbers.');
+    }
+    if (settings.salesTaxRate > 100 || typeof settings.invoiceFooterNote !== 'string' || typeof settings.autoArchiveScans !== 'boolean') {
+        throw new Error('Invalid billing or scanner settings.');
+    }
+    const saved = { ...settings };
+    writeAppSettings({ ...readAppSettings(), billingSettings: saved });
+    return saved;
+});
+electron_1.ipcMain.handle('get-app-version', () => electron_1.app.getVersion());
+electron_1.ipcMain.handle('backup-shop-database', async () => {
+    if (!electron_1.app.isPackaged)
+        throw new Error('Database backup is available for the packaged SQLite desktop app.');
+    const options = { defaultPath: 'boat-shop-backup.db', filters: [{ name: 'SQLite database', extensions: ['db'] }] };
+    const result = mainWindow && !mainWindow.isDestroyed()
+        ? await electron_1.dialog.showSaveDialog(mainWindow, options) : await electron_1.dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath)
+        return null;
+    if (path.resolve(result.filePath).toLowerCase() === path.resolve(electron_1.app.getPath('userData'), 'boat_mechanic_shop.db').toLowerCase()) {
+        throw new Error('Choose a destination other than the active shop database.');
+    }
+    const temporary = `${result.filePath}.${(0, crypto_1.randomUUID)()}.tmp`;
+    try {
+        const response = await new Promise((resolve, reject) => {
+            const request = http.get({ hostname: '127.0.0.1', port: 8000, path: '/api/desktop/database-backup', headers: { 'x-backup-token': backupToken }, timeout: 60000 }, resolve);
+            request.on('timeout', () => request.destroy(new Error('Database backup timed out.')));
+            request.on('error', reject);
+        });
+        if (response.statusCode !== 200) {
+            response.resume();
+            throw new Error(`Database backup failed (HTTP ${response.statusCode}).`);
+        }
+        await (0, promises_1.pipeline)(response, fs.createWriteStream(temporary, { flags: 'wx' }));
+        await fs.promises.rename(temporary, result.filePath);
+        return result.filePath;
+    }
+    finally {
+        await fs.promises.rm(temporary, { force: true });
+    }
+});
+electron_1.ipcMain.handle('get-document-watch-status', () => getDocumentWatchStatus());
+electron_1.ipcMain.handle('choose-document-watch-folder', async () => {
+    const options = { properties: ['openDirectory', 'createDirectory'] };
+    const result = mainWindow && !mainWindow.isDestroyed()
+        ? await electron_1.dialog.showOpenDialog(mainWindow, options)
+        : await electron_1.dialog.showOpenDialog(options);
+    const folderPath = result.filePaths[0];
+    if (result.canceled || !folderPath)
+        return getDocumentWatchStatus();
+    return startDocumentWatcher(folderPath, true);
+});
+electron_1.ipcMain.handle('start-document-watcher', () => {
+    if (!documentWatchFolder) {
+        throw new Error('Choose a folder before starting the document watcher.');
+    }
+    return startDocumentWatcher(documentWatchFolder, true);
+});
+electron_1.ipcMain.handle('stop-document-watcher', () => stopDocumentWatcher(true));
+electron_1.ipcMain.handle('get-pending-watched-documents', () => Array.from(pendingWatchedDocuments.values()).map(getWatchedDocumentMetadata));
+electron_1.ipcMain.handle('read-watched-document', async (_event, id) => {
+    const document = pendingWatchedDocuments.get(id);
+    if (!document)
+        throw new Error('This watched document is no longer waiting for review.');
+    const beforeRead = await fs.promises.stat(document.filePath);
+    const currentVersion = `${document.filePath}:${beforeRead.size}:${beforeRead.mtimeMs}`;
+    if (!beforeRead.isFile() || currentVersion !== document.version) {
+        throw new Error('The watched document changed after it was detected. Add it again to scan the latest copy.');
+    }
+    if (beforeRead.size > MAX_WATCHED_DOCUMENT_SIZE) {
+        throw new Error('Choose a document smaller than 25 MB.');
+    }
+    const bytes = await fs.promises.readFile(document.filePath);
+    const afterRead = await fs.promises.stat(document.filePath);
+    if (beforeRead.size !== afterRead.size || beforeRead.mtimeMs !== afterRead.mtimeMs) {
+        throw new Error('The document changed while it was being read. Try adding it again.');
+    }
+    return { name: document.name, mimeType: document.mimeType, bytes: new Uint8Array(bytes) };
+});
+electron_1.ipcMain.handle('acknowledge-watched-document', async (_event, id, approved = false) => {
+    const document = pendingWatchedDocuments.get(id);
+    if (!document)
+        return;
+    let archivedPath = null;
+    if (approved && getBillingSettings().autoArchiveScans) {
+        archivedPath = await (0, archiveDocument_1.archiveDocument)(document.filePath, document.name, document.version);
+    }
+    pendingWatchedDocuments.delete(id);
+    try {
+        persistPendingWatchedDocuments();
+    }
+    catch (error) {
+        pendingWatchedDocuments.set(id, document);
+        if (archivedPath)
+            await fs.promises.unlink(archivedPath);
+        throw error;
+    }
+    if (archivedPath) {
+        const stats = await fs.promises.stat(document.filePath);
+        if (`${document.filePath}:${stats.size}:${stats.mtimeMs}` !== document.version) {
+            throw new Error(`The document changed during archiving. It remains at its original path and was also copied to ${archivedPath}.`);
+        }
+        await fs.promises.unlink(document.filePath);
+    }
+});
 electron_1.ipcMain.handle('get-update-state', () => ({ ...updateState }));
+electron_1.ipcMain.handle('check-app-update', async () => {
+    if (!supportsAutoUpdates())
+        throw new Error('Update checks require the installed Windows app.');
+    await electron_updater_1.autoUpdater.checkForUpdates();
+    return { ...updateState };
+});
+electron_1.ipcMain.handle('get-ai-scanner-state', () => aiScanner?.getState() ?? aiScannerUnavailable ?? { phase: 'unsupported', message: 'Local scanner setup is unavailable.', progress: null });
+electron_1.ipcMain.handle('setup-ai-scanner', () => aiScanner?.startSetup() ?? aiScannerUnavailable ?? { phase: 'unsupported', message: 'Local scanner setup is unavailable.', progress: null });
 electron_1.ipcMain.handle('download-app-update', async () => {
     if (!updateState.availableVersion) {
         throw new Error('No application update is currently available.');
@@ -175,13 +522,31 @@ electron_1.ipcMain.handle('close-window', () => {
         mainWindow.close();
     }
 });
-electron_1.app.on('ready', () => {
+electron_1.app.on('ready', async () => {
     logIt('App ready event fired');
     try {
         fs.mkdirSync(electron_1.app.getPath('userData'), { recursive: true });
+        restorePendingWatchedDocuments();
+        restoreDocumentWatcher();
         createSplashWindow();
         setupAutoUpdater();
         startFrontendServer(); // Start frontend first
+        if (process.platform === 'win32' && process.arch === 'x64') {
+            try {
+                const port = await (0, aiScanner_1.freeLocalPort)();
+                aiScanner = new aiScanner_1.AiScanner(path.join(electron_1.app.getPath('userData'), 'ai-scanner'), port, state => {
+                    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+                        mainWindow.webContents.send('ai-scanner-state-changed', state);
+                    }
+                });
+                void aiScanner.checkInstalled();
+            }
+            catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                logIt(`Unable to initialize the local scanner: ${message}`);
+                aiScannerUnavailable = { phase: 'unsupported', message: `Unable to initialize the local scanner: ${message}. Restart the app.`, progress: null };
+            }
+        }
         startBackend(); // Then start backend
         waitForBackend(); // Then wait for backend to be ready
     }
@@ -508,6 +873,11 @@ function startBackend() {
         fs.writeFileSync(logFile, `[${new Date().toISOString()}] Starting backend from ${backendScript}\n`, 'utf-8');
         const logFd = fs.openSync(logFile, 'a');
         const backendEnv = { ...process.env, PYTHONUNBUFFERED: '1' };
+        backendEnv.BOAT_BACKUP_TOKEN = backupToken;
+        if (aiScanner)
+            backendEnv.BOAT_OLLAMA_URL = aiScanner.url;
+        else if (aiScannerUnavailable)
+            backendEnv.BOAT_OLLAMA_URL = 'http://127.0.0.1:1';
         if (!isDev) {
             const databasePath = path.join(electron_1.app.getPath('userData'), 'boat_mechanic_shop.db').replace(/\\/g, '/');
             backendEnv.DATABASE_URL = `sqlite:///${databasePath}`;
@@ -566,20 +936,26 @@ function startFrontendServer() {
                 }
                 return;
             }
-            // Set content type
-            let contentType = 'text/html';
-            if (filePath.endsWith('.js'))
-                contentType = 'application/javascript';
-            else if (filePath.endsWith('.css'))
-                contentType = 'text/css';
-            else if (filePath.endsWith('.json'))
-                contentType = 'application/json';
-            else if (filePath.endsWith('.png'))
-                contentType = 'image/png';
-            else if (filePath.endsWith('.jpg'))
-                contentType = 'image/jpeg';
-            else if (filePath.endsWith('.svg'))
-                contentType = 'image/svg+xml';
+            const contentTypes = {
+                '.html': 'text/html',
+                '.js': 'application/javascript',
+                '.mjs': 'application/javascript',
+                '.css': 'text/css',
+                '.json': 'application/json',
+                '.png': 'image/png',
+                '.jpg': 'image/jpeg',
+                '.jpeg': 'image/jpeg',
+                '.webp': 'image/webp',
+                '.bmp': 'image/bmp',
+                '.svg': 'image/svg+xml',
+                '.wasm': 'application/wasm',
+                '.gz': 'application/gzip',
+                '.bcmap': 'application/octet-stream',
+                '.pfb': 'application/octet-stream',
+                '.ttf': 'font/ttf',
+                '.otf': 'font/otf',
+            };
+            const contentType = contentTypes[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
             res.writeHead(200, { 'Content-Type': contentType });
             res.end(data);
         });
@@ -727,6 +1103,7 @@ function quitApplication() {
         return;
     }
     isQuittingApp = true;
+    aiScanner?.stop();
     if (backendProcess) {
         backendProcess.kill();
         backendProcess = null;
@@ -809,5 +1186,6 @@ electron_1.app.on('activate', () => {
     }
 });
 electron_1.app.on('before-quit', () => {
+    stopDocumentWatcher(false);
     quitApplication();
 });
