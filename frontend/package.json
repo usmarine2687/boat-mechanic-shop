@@ -1,7 +1,7 @@
 {
   "name": "boat-mechanic-shop-frontend",
   "private": true,
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "Desktop application for boat mechanic shop management",
   "author": "Boat Mechanic Shop",
   "type": "module",

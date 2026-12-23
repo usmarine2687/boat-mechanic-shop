@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { queueWatchedInvoiceReview, readWatchedInvoiceReviews, retryWatchedDocumentEvent, setWatchedDocumentError } from '../utils/watchedInvoiceQueue';
+import { queueWatchedInvoiceReview, readWatchedInvoiceReviews, retryWatchedDocumentEvent, setWatchedDocumentError, setWatchedDocumentProgress } from '../utils/watchedInvoiceQueue';
 import { queueWatchedPartsReview, readWatchedPartsReviews, setWatchedPartsDocumentError } from '../utils/watchedPartsQueue';
 import { queueWatchedExpenseReview, readWatchedExpenseReviews } from '../utils/watchedExpenseQueue';
 import type { WatchedDocument } from '../../electron/types';
@@ -38,9 +38,7 @@ export default function DocumentWatchProcessor() {
       }
 
       processingIds.current.add(document.id);
-      window.dispatchEvent(new CustomEvent('watched-document-scan-state', {
-        detail: { id: document.id, state: 'scanning', message: 'Preparing document for local vision extraction...' },
-      }));
+      setWatchedDocumentProgress(document.id, 'Preparing document for local vision extraction...');
       try {
         const readDocument = window.documentWatch?.readDocument;
         if (!readDocument) throw new Error('The desktop document reader is unavailable.');
@@ -50,9 +48,7 @@ export default function DocumentWatchProcessor() {
         const file = new File([fileBuffer], content.name, { type: content.mimeType });
         const { scanSupplierInvoice } = await import('../utils/scanSupplierInvoice');
         const classified = await scanSupplierInvoice(file, message => {
-          window.dispatchEvent(new CustomEvent('watched-document-scan-state', {
-            detail: { id: document.id, state: 'scanning', message },
-          }));
+          setWatchedDocumentProgress(document.id, message);
         });
         if (!active) return;
 
@@ -82,9 +78,6 @@ export default function DocumentWatchProcessor() {
           setWatchedPartsDocumentError(document.id, null);
           setWatchedDocumentError(document.id, null);
         }
-        window.dispatchEvent(new CustomEvent('watched-document-scan-state', {
-          detail: { id: document.id, state: 'complete' },
-        }));
       } catch (error) {
         const message = `Unable to scan ${document.name}. ${error instanceof Error ? error.message : String(error)}`;
         console.error(message, error);
@@ -101,9 +94,7 @@ export default function DocumentWatchProcessor() {
         }
       } finally {
         processingIds.current.delete(document.id);
-        window.dispatchEvent(new CustomEvent('watched-document-scan-state', {
-          detail: { id: document.id, state: 'complete' },
-        }));
+        setWatchedDocumentProgress(document.id, null);
       }
     };
 
@@ -128,9 +119,11 @@ export default function DocumentWatchProcessor() {
     const unsubscribe = documentWatch.onDocumentAdded?.(onDocumentAdded);
     const unsubscribeScanner = window.aiScanner?.onStateChanged(state => {
       if (state.phase !== 'ready') return;
-      void scanPipeline.current.then(() => {
-        if (active) pendingDocuments.forEach(enqueueDocument);
-      });
+      void scanPipeline.current.then(async () => {
+        if (!active) return;
+        const documents = await documentWatch.getPendingDocuments?.();
+        if (active) documents?.forEach(enqueueDocument);
+      }).catch(error => console.error('Unable to reload documents waiting for scanning:', error));
     });
     window.addEventListener(retryWatchedDocumentEvent, onRetry);
     void documentWatch.getPendingDocuments?.()

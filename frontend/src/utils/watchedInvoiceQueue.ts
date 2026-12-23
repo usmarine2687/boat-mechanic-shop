@@ -12,6 +12,19 @@ export interface WatchedInvoiceReview {
 export const watchedInvoiceReviewEvent = 'watched-invoice-review-ready';
 export const watchedDocumentErrorEvent = 'watched-document-scan-error';
 export const retryWatchedDocumentEvent = 'retry-watched-document';
+export const watchedDocumentScanStateEvent = 'watched-document-scan-state';
+
+const activeScans: Record<string, string> = {};
+
+export function readWatchedDocumentProgress(): Record<string, string> {
+  return { ...activeScans };
+}
+
+export function setWatchedDocumentProgress(id: string, message: string | null) {
+  if (message) activeScans[id] = message;
+  else delete activeScans[id];
+  window.dispatchEvent(new CustomEvent(watchedDocumentScanStateEvent));
+}
 
 const reviewQueueKey = 'boat-mechanic-shop.watched-invoice-reviews';
 const documentErrorsKey = 'boat-mechanic-shop.watched-document-errors';
@@ -62,7 +75,7 @@ export function markWatchedInvoiceReviewSaved(watchedDocumentId: string) {
 
 export function updateWatchedInvoiceReviewDraft(watchedDocumentId: string, draft: TohatsuInvoiceDraft) {
   const queue = readWatchedInvoiceReviews().map(item =>
-    item.watchedDocumentId === watchedDocumentId ? { ...item, draft } : item
+    item.watchedDocumentId === watchedDocumentId || item.id === watchedDocumentId ? { ...item, draft } : item
   );
   localStorage.setItem(reviewQueueKey, JSON.stringify(queue));
 }

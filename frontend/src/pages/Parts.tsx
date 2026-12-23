@@ -9,6 +9,7 @@ import { queueWatchedExpenseReview } from '../utils/watchedExpenseQueue';
 import { queueWatchedInvoiceReview } from '../utils/watchedInvoiceQueue';
 import {
   markWatchedPartsReviewSaved,
+  queueWatchedPartsReview,
   readWatchedPartsReviews,
   removeWatchedPartsReview,
   updateWatchedPartsReviewDraft,
@@ -84,7 +85,8 @@ export default function Parts() {
     const onReviewReady = (event: Event) => {
       const review = (event as CustomEvent<WatchedPartsReview>).detail;
       if (!review) return;
-      setReceiptQueue(previous => previous.some(item => item.watchedDocumentId === review.watchedDocumentId)
+      setReceiptQueue(previous => previous.some(item => item.id === review.id
+        || (review.watchedDocumentId !== undefined && item.watchedDocumentId === review.watchedDocumentId))
         ? previous
         : [...previous, { ...review, draft: review.draft }]
       );
@@ -268,11 +270,11 @@ export default function Parts() {
         setReceiptNotice('Recognized as a shop expense. Open Financials to review it.');
       } else {
         const draft = classified.draft;
-        setReceiptQueue(previous => [...previous, {
+        queueWatchedPartsReview({
           id: `manual-parts-${Date.now()}-${Math.random()}`,
           fileName: file.name,
           draft,
-        }]);
+        });
         if (draft.line_items.length === 0) {
           setReceiptError('No part lines were recognized. Review the extracted data and enter lines manually.');
         }
@@ -290,8 +292,10 @@ export default function Parts() {
     if (!activeReceipt) return;
     const updated = update(activeReceipt.draft);
     setReceiptQueue(previous => previous.map((item, index) => index === 0 ? { ...item, draft: updated } : item));
-    if (activeReceipt.watchedDocumentId) {
-      updateWatchedPartsReviewDraft(activeReceipt.watchedDocumentId, updated);
+    try {
+      updateWatchedPartsReviewDraft(activeReceipt.watchedDocumentId ?? activeReceipt.id, updated);
+    } catch (error) {
+      setReceiptError(`Unable to save review edits locally. ${error instanceof Error ? error.message : String(error)}`);
     }
   };
 

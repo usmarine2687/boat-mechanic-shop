@@ -4,6 +4,7 @@ import type { Distributor, Expense, Repair, Staff } from '../types';
 import StaffPayroll from '../components/StaffPayroll';
 import {
   markWatchedExpenseReviewSaved,
+  queueWatchedExpenseReview,
   readWatchedExpenseReviews,
   removeWatchedExpenseReview,
   updateWatchedExpenseReviewDraft,
@@ -117,7 +118,8 @@ export default function Financials() {
     const onReviewReady = (event: Event) => {
       const review = (event as CustomEvent<WatchedExpenseReview>).detail;
       if (!review) return;
-      setExpenseReviewQueue(previous => previous.some(item => item.watchedDocumentId === review.watchedDocumentId)
+      setExpenseReviewQueue(previous => previous.some(item => item.id === review.id
+        || (review.watchedDocumentId !== undefined && item.watchedDocumentId === review.watchedDocumentId))
         ? previous
         : [...previous, review]
       );
@@ -220,11 +222,11 @@ export default function Financials() {
       const { scanSupplierInvoice } = await import('../utils/scanSupplierInvoice');
       const classified = await scanSupplierInvoice(file, setScanProgress);
       if (classified.type === 'shop_expense') {
-        setExpenseReviewQueue(previous => [...previous, {
+        queueWatchedExpenseReview({
           id: `manual-expense-${Date.now()}-${Math.random()}`,
           fileName: file.name,
           draft: classified.draft,
-        }]);
+        });
         if (classified.draft.items.length === 0) {
           setExpenseError('No expense amounts were recognized. Review the extracted data and add the invoice charges manually.');
         }
@@ -258,8 +260,10 @@ export default function Financials() {
     setExpenseReviewQueue(previous => previous.map((item, index) =>
       index === 0 ? { ...item, draft: updatedDraft } : item
     ));
-    if (activeExpenseReview.watchedDocumentId) {
-      updateWatchedExpenseReviewDraft(activeExpenseReview.watchedDocumentId, updatedDraft);
+    try {
+      updateWatchedExpenseReviewDraft(activeExpenseReview.watchedDocumentId ?? activeExpenseReview.id, updatedDraft);
+    } catch (error) {
+      setExpenseError(`Unable to save review edits locally. ${getErrorMessage(error)}`);
     }
   };
 

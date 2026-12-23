@@ -24,7 +24,7 @@ export default function LocalAiScannerSetup() {
   }, []);
 
   const busy = ['checking', 'starting', 'downloading_runtime', 'installing_runtime', 'downloading_model'].includes(state.phase);
-  const canSetup = state.phase === 'missing' || state.phase === 'error';
+  const canSetup = state.phase === 'missing' || state.phase === 'error' || state.phase === 'ready';
 
   return (
     <section className="space-y-3 rounded-2xl border border-gray-800 bg-[#111827] p-5">
@@ -45,12 +45,13 @@ export default function LocalAiScannerSetup() {
           type="button"
           disabled={!canSetup}
           onClick={() => {
+            if (state.phase === 'ready' && !window.confirm('Restarting the scanner will interrupt any active scans. Continue?')) return;
             setSetupError(null);
             window.aiScanner?.setup().catch(error => setSetupError(error instanceof Error ? error.message : String(error)));
           }}
           className="rounded-lg bg-primary px-4 py-2 font-semibold text-white hover:bg-opacity-90 disabled:opacity-50"
         >
-          Start / Repair Ollama Scanner
+          {state.phase === 'ready' ? 'Restart / Check Ollama Scanner' : 'Start / Repair Ollama Scanner'}
         </button>
     </section>
   );

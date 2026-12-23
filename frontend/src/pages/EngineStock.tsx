@@ -9,13 +9,16 @@ import { withoutVisionAmounts } from '../utils/visionInvoice';
 import type { WatchedDocument } from '../../electron/types';
 import {
   readWatchedDocumentErrors,
+  readWatchedDocumentProgress,
   readWatchedInvoiceReviews,
+  queueWatchedInvoiceReview,
   markWatchedInvoiceReviewSaved,
   removeWatchedInvoiceReview,
   requestWatchedDocumentRetry,
   setWatchedDocumentError,
   updateWatchedInvoiceReviewDraft,
   watchedDocumentErrorEvent,
+  watchedDocumentScanStateEvent,
   watchedInvoiceReviewEvent,
   type WatchedInvoiceReview,
 } from '../utils/watchedInvoiceQueue';
@@ -108,7 +111,7 @@ export default function EngineStock() {
       .filter((review): review is WatchedExpenseReview & { watchedDocumentId: string } => typeof review.watchedDocumentId === 'string')
       .map(review => review.watchedDocumentId))
   );
-  const [watchedDocumentProgress, setWatchedDocumentProgress] = useState<Record<string, string>>({});
+  const [watchedDocumentProgress, setWatchedDocumentProgress] = useState(readWatchedDocumentProgress);
   const [watchDocumentRetryDisabled, setWatchDocumentRetryDisabled] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(
       readWatchedInvoiceReviews()
@@ -165,14 +168,14 @@ export default function EngineStock() {
       const classified = await scanSupplierInvoice(file, setScanProgress);
       if (classified.type === 'engine_order') {
         const parsed = classified.draft;
-        setReviewQueue(previous => [...previous, {
+        queueWatchedInvoiceReview({
           id: `manual-${Date.now()}-${Math.random()}`,
           fileName: file.name,
           draft: {
             ...parsed,
             line_items: parsed.line_items.length > 0 ? parsed.line_items : [{ ...emptyLine }],
           },
-        }]);
+        });
         if (parsed.line_items.length === 0) {
           setActionError(`${file.name}: no engine lines were recognized. Review the extracted data and enter the engine lines manually.`);
         }
@@ -202,10 +205,9 @@ export default function EngineStock() {
 
   useEffect(() => {
     const documentWatch = window.documentWatch;
-    if (!documentWatch) return;
 
     let active = true;
-    const unsubscribeDocument = documentWatch.onDocumentAdded?.(rememberWatchedDocument);
+    const unsubscribeDocument = documentWatch?.onDocumentAdded?.(rememberWatchedDocument);
     const onReviewReady = (event: Event) => {
       const review = (event as CustomEvent<WatchedInvoiceReview>).detail;
       if (!review) return;
@@ -258,16 +260,7 @@ export default function EngineStock() {
         return next;
       });
     };
-    const onScanStateChanged = (event: Event) => {
-      const detail = (event as CustomEvent<{ id: string; state: string; message?: string }>).detail;
-      if (!detail?.id) return;
-      setWatchedDocumentProgress(previous => {
-        const next = { ...previous };
-        if (detail.state === 'scanning') next[detail.id] = detail.message || 'Scanning locally...';
-        else delete next[detail.id];
-        return next;
-      });
-    };
+    const onScanStateChanged = () => setWatchedDocumentProgress(readWatchedDocumentProgress());
     const onDocumentError = (event: Event) => {
       const detail = (event as CustomEvent<{ id: string; message: string | null }>).detail;
       if (!detail?.id) return;
@@ -288,10 +281,11 @@ export default function EngineStock() {
     window.addEventListener(watchedPartsReviewEvent, onPartsReviewReady);
     window.addEventListener(watchedExpenseReviewEvent, onExpenseReviewReady);
     window.addEventListener(watchedDocumentErrorEvent, onDocumentError);
-    window.addEventListener('watched-document-scan-state', onScanStateChanged);
+    window.addEventListener(watchedDocumentScanStateEvent, onScanStateChanged);
+    onScanStateChanged();
     setWatchDocumentErrors(readWatchedDocumentErrors());
 
-    void documentWatch.getPendingDocuments?.()
+    void documentWatch?.getPendingDocuments?.()
       .then(documents => {
         if (!active) return;
         documents.forEach(rememberWatchedDocument);
@@ -307,7 +301,7 @@ export default function EngineStock() {
       window.removeEventListener(watchedPartsReviewEvent, onPartsReviewReady);
       window.removeEventListener(watchedExpenseReviewEvent, onExpenseReviewReady);
       window.removeEventListener(watchedDocumentErrorEvent, onDocumentError);
-      window.removeEventListener('watched-document-scan-state', onScanStateChanged);
+      window.removeEventListener(watchedDocumentScanStateEvent, onScanStateChanged);
     };
   }, [rememberWatchedDocument]);
 
@@ -416,12 +410,10 @@ export default function EngineStock() {
     setReviewQueue(previous => previous.map((item, index) =>
       index === 0 ? { ...item, draft: updatedDraft } : item
     ));
-    if (currentReview.watchedDocumentId) {
-      try {
-        updateWatchedInvoiceReviewDraft(currentReview.watchedDocumentId, updatedDraft);
-      } catch (error) {
-        setActionError(`Unable to save edits to ${currentReview.fileName} locally. ${getErrorMessage(error)}`);
-      }
+    try {
+      updateWatchedInvoiceReviewDraft(currentReview.watchedDocumentId ?? currentReview.id, updatedDraft);
+    } catch (error) {
+      setActionError(`Unable to save edits to ${currentReview.fileName} locally. ${getErrorMessage(error)}`);
     }
   };
 
@@ -728,14 +720,14 @@ export default function EngineStock() {
                     <div key={document.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-gray-900 px-3 py-2">
                       <div className="min-w-0">
                         <p className="break-all font-medium">{document.name}</p>
-                        <p className={`text-sm ${scanError ? 'text-red-200' : 'text-gray-400'}`}>
-                          {scanError || (reviewIsReady
+                        <p className={`text-sm ${scanError && !scanProgressMessage ? 'text-red-200' : 'text-gray-400'}`}>
+                          {scanProgressMessage || scanError || (reviewIsReady
                             ? 'Engine purchase ready for review'
                             : partsReviewIsReady
                               ? 'Parts receipt ready — review in Parts'
                               : expenseReviewIsReady
                                 ? 'Shop expense ready — review in Financials'
-                              : scanProgressMessage || 'Waiting to scan')}
+                              : 'Waiting to scan')}
                         </p>
                       </div>
                       {partsReviewIsReady && (
@@ -748,7 +740,7 @@ export default function EngineStock() {
                           Review Expense
                         </Link>
                       )}
-                      {scanError && (
+                      {scanError && !scanProgressMessage && (
                         <div className="flex gap-2">
                           {!watchDocumentRetryDisabled[document.id] && (
                             <button

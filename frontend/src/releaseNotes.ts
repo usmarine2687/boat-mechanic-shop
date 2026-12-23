@@ -19,4 +19,10 @@ export const releaseNotes: Record<string, string[]> = {
     'Repair payments: deposits, payments, refunds and corrections, with full payment required before completing a ticket',
     'Database backup and update checks in Settings > Data & Updates',
   ],
+  '0.0.4': [
+    'Watched document scan progress remains visible when returning to Engine Stock',
+    'Keep manual scans visible across pages and save results for review',
+    'Close the bundled backend cleanly so it does not block restarts and updates',
+    'Allow restarting the local scanner when it reports ready',
+  ],
 };

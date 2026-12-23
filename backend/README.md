@@ -45,7 +45,9 @@ service automatically. Allow additional disk space for unpacking and sufficient
 memory for inference. The runtime and model are stored in the `ai-scanner` folder
 inside the app's user-data directory in AppData; they are not included in the
 GitHub installer and do not modify an existing Ollama installation. The app starts
-its managed service again on subsequent launches.
+its managed service again on subsequent launches. When the scanner is ready,
+**Restart / Check Ollama Scanner** restarts it without deleting the model; this
+interrupts any active scans.
 
 The desktop installer includes the Python dependencies. For a separately run
 backend or non-Windows development, install the requirements above and run a local

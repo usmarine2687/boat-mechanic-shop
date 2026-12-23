@@ -9,7 +9,7 @@ import ts from 'typescript';
 const sourceDirectory = new URL('../src/utils/', import.meta.url);
 const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), 'boat-mechanic-parser-'));
 
-for (const name of ['partsReceiptParser', 'tohatsuInvoiceParser', 'supplierDocumentParser', 'visionInvoice', 'payroll', 'scannerStatus', 'repairFinancials']) {
+for (const name of ['partsReceiptParser', 'tohatsuInvoiceParser', 'supplierDocumentParser', 'visionInvoice', 'payroll', 'scannerStatus', 'repairFinancials', 'watchedInvoiceQueue', 'watchedPartsQueue', 'watchedExpenseQueue', 'scanActivity']) {
   const source = await readFile(new URL(`${name}.ts`, sourceDirectory), 'utf8');
   const transpiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
@@ -26,12 +26,87 @@ const { mapVisionInvoice, withoutVisionAmounts } = await import(
   pathToFileURL(path.join(temporaryDirectory, 'visionInvoice.mjs')).href
 );
 const { scannerStatus } = await import(pathToFileURL(path.join(temporaryDirectory, 'scannerStatus.mjs')).href);
+const invoiceQueue = await import(
+  pathToFileURL(path.join(temporaryDirectory, 'watchedInvoiceQueue.mjs')).href
+);
+const { readWatchedDocumentProgress, setWatchedDocumentProgress } = invoiceQueue;
+const partsQueue = await import(pathToFileURL(path.join(temporaryDirectory, 'watchedPartsQueue.mjs')).href);
+const expenseQueue = await import(pathToFileURL(path.join(temporaryDirectory, 'watchedExpenseQueue.mjs')).href);
+const scanActivity = await import(pathToFileURL(path.join(temporaryDirectory, 'scanActivity.mjs')).href);
 const { repairFinancials } = await import(pathToFileURL(path.join(temporaryDirectory, 'repairFinancials.mjs')).href);
 const { ambiguousPayrollNames, calculatePayroll, payrollPeriod } = await import(
   pathToFileURL(path.join(temporaryDirectory, 'payroll.mjs')).href
 );
 
 after(async () => rm(temporaryDirectory, { recursive: true, force: true }));
+
+test('watched scan progress remains available to a newly mounted page until completion', () => {
+  const previousWindow = globalThis.window;
+  const previousCustomEvent = globalThis.CustomEvent;
+  const events = [];
+  globalThis.window = { dispatchEvent: event => events.push(event.type) };
+  globalThis.CustomEvent = class { constructor(type) { this.type = type; } };
+  try {
+    setWatchedDocumentProgress('invoice', 'Extracting invoice locally');
+    const snapshot = readWatchedDocumentProgress();
+    snapshot.invoice = 'changed';
+    assert.equal(readWatchedDocumentProgress().invoice, 'Extracting invoice locally');
+    setWatchedDocumentProgress('invoice', null);
+    assert.deepEqual(readWatchedDocumentProgress(), {});
+    assert.equal(events.length, 2);
+  } finally {
+    globalThis.window = previousWindow;
+    globalThis.CustomEvent = previousCustomEvent;
+  }
+});
+
+test('manual scan reviews and edits remain available after navigating away', () => {
+  const previousWindow = globalThis.window;
+  const previousCustomEvent = globalThis.CustomEvent;
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const storage = new Map();
+  globalThis.window = { dispatchEvent: () => true };
+  globalThis.CustomEvent = class { constructor(type, options) { this.type = type; this.detail = options?.detail; } };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+  } });
+  try {
+    for (const [queue, enqueue, read, update, remove, field] of [
+      [invoiceQueue, 'queueWatchedInvoiceReview', 'readWatchedInvoiceReviews', 'updateWatchedInvoiceReviewDraft', 'removeWatchedInvoiceReview', 'line_items'],
+      [partsQueue, 'queueWatchedPartsReview', 'readWatchedPartsReviews', 'updateWatchedPartsReviewDraft', 'removeWatchedPartsReview', 'line_items'],
+      [expenseQueue, 'queueWatchedExpenseReview', 'readWatchedExpenseReviews', 'updateWatchedExpenseReviewDraft', 'removeWatchedExpenseReview', 'items'],
+    ]) {
+      queue[enqueue]({ id: 'manual-1', fileName: 'invoice.pdf', draft: { [field]: [] } });
+      queue[enqueue]({ id: 'manual-2', fileName: 'second.pdf', draft: { [field]: [] } });
+      queue[update]('manual-1', { [field]: [], edited: true });
+      assert.equal(queue[read]().length, 2);
+      assert.equal(queue[read]()[0].draft.edited, true);
+      queue[remove]('manual-1');
+      assert.equal(queue[read]().length, 1);
+    }
+  } finally {
+    globalThis.window = previousWindow;
+    globalThis.CustomEvent = previousCustomEvent;
+    if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+    else delete globalThis.localStorage;
+  }
+});
+
+test('scan activity survives page changes and retains failures until dismissed', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { dispatchEvent: () => true };
+  try {
+    const id = scanActivity.startScanActivity('invoice.pdf', 'Scanning');
+    assert.equal(scanActivity.readScanActivity()[0].message, 'Scanning');
+    scanActivity.updateScanActivity(id, 'invoice.pdf', 'Connection failed', true);
+    assert.equal(scanActivity.readScanActivity()[0].error, true);
+    scanActivity.removeScanActivity(id);
+    assert.deepEqual(scanActivity.readScanActivity(), []);
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});
 
 test('payroll computes four pay types and clips clocked hours at period boundaries', () => {
   const staff = [

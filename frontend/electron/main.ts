@@ -9,6 +9,7 @@ import { pipeline } from 'stream/promises';
 import { autoUpdater } from 'electron-updater';
 import { AiScanner, freeLocalPort } from './aiScanner';
 import { archiveDocument } from './archiveDocument';
+import { stopProcessAndWait } from './stopBackend';
 import type {
   AiScannerState,
   AppUpdateState,
@@ -24,6 +25,7 @@ let splashWindow: BrowserWindow | null = null;
 let splashPageLoaded = false;
 let splashStatus = 'Initializing...';
 let backendProcess: ChildProcess | null = null;
+let backendStopTask: Promise<void> | null = null;
 let aiScanner: AiScanner | null = null;
 let aiScannerUnavailable: AiScannerState | null = null;
 let isQuittingApp = false;
@@ -627,8 +629,19 @@ function setupAutoUpdater() {
       error: null,
     };
     sendUpdateState();
-    logIt(`Application update ${info.version} downloaded; starting installation.`);
-    setTimeout(() => autoUpdater.quitAndInstall(), 500);
+    logIt(`Application update ${info.version} downloaded; stopping backend before installation.`);
+    void stopBackend().then(() => {
+      isQuittingApp = true;
+      aiScanner?.stop();
+      stopDocumentWatcher(false);
+      frontendServer?.close();
+      autoUpdater.quitAndInstall();
+    }).catch(error => {
+      const message = error instanceof Error ? error.message : String(error);
+      updateState = { ...updateState, error: `Unable to stop the backend for the update: ${message}` };
+      sendUpdateState();
+      logIt(updateState.error ?? message);
+    });
   });
 
   autoUpdater.on('error', error => {
@@ -1159,6 +1172,16 @@ function setupMenu() {
   Menu.setApplicationMenu(menu);
 }
 
+function stopBackend(): Promise<void> {
+  if (backendStopTask) return backendStopTask;
+  const child = backendProcess;
+  if (!child) return Promise.resolve();
+  backendStopTask = stopProcessAndWait(child).then(() => {
+    if (backendProcess === child) backendProcess = null;
+  }).finally(() => { backendStopTask = null; });
+  return backendStopTask;
+}
+
 function quitApplication() {
   if (isQuittingApp) {
     return;
@@ -1167,22 +1190,17 @@ function quitApplication() {
   isQuittingApp = true;
 
   aiScanner?.stop();
-  if (backendProcess) {
-    backendProcess.kill();
-    backendProcess = null;
-  }
-
-  if (frontendServer) {
-    frontendServer.close(() => {
+  void stopBackend().catch(error => {
+    logIt(`Unable to stop the backend: ${error instanceof Error ? error.message : String(error)}`);
+  }).finally(() => {
+    if (frontendServer) {
+      frontendServer.close(() => app.quit());
+    } else {
       app.quit();
-    });
-  } else {
-    app.quit();
-  }
+    }
 
-  setTimeout(() => {
-    app.exit(0);
-  }, 1500);
+    setTimeout(() => app.exit(0), 1500);
+  });
 }
 
 // IPC handlers
@@ -1250,7 +1268,10 @@ app.on('activate', () => {
   }
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', event => {
   stopDocumentWatcher(false);
-  quitApplication();
+  if (!isQuittingApp) {
+    event.preventDefault();
+    quitApplication();
+  }
 });

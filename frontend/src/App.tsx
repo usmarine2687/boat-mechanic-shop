@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Link } from 'react-router-dom';
 import './index.css';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import DocumentWatchProcessor from './components/DocumentWatchProcessor';
+import ScanActivity from './components/ScanActivity';
 import SettingsPanels, { type SettingsTab } from './components/SettingsPanels';
 import WhatsNewModal from './components/WhatsNewModal';
 
@@ -167,6 +168,7 @@ function App() {
               </div>
             </div>
           </header>
+          <ScanActivity />
 
           {showShopInfoPrompt && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">

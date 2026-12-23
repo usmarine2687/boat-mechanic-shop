@@ -57,7 +57,7 @@ and invoice footer. Optionally archive approved watched documents to a `Processe
 subfolder. The Data & Updates tab can back up the installed app's SQLite database
 and check for updates; settings and review queues are not included in the database backup.
 
-In the Windows desktop app, open **Settings > AI & Scanner** and select **Set Up Local AI
+In the Windows desktop app, open **Settings > AI & Scanner** and select **Start / Repair Ollama
 Scanner**. The app downloads and starts its own local runtime and model; documents stay
 on the local machine and extracted values are suggestions to review before import. No
 terminal or separate installer is required. The initial download is approximately 8 GB

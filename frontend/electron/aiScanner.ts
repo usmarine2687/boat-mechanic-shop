@@ -10,6 +10,7 @@ import { Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import { promisify } from 'util';
 import type { AiScannerState } from './types';
+import { stopProcessAndWait } from './stopBackend';
 
 const MODEL = 'qwen2.5vl:7b';
 const RUNTIME_URL = 'https://github.com/ollama/ollama/releases/download/v0.40.21/ollama-windows-amd64.zip';
@@ -206,18 +207,20 @@ export class AiScanner {
   }
 
   startSetup(): AiScannerState {
-    if (this.setupTask || (this.state.phase !== 'missing' && this.state.phase !== 'error')) return this.getState();
+    if (this.setupTask || !['missing', 'error', 'ready'].includes(this.state.phase)) return this.getState();
+    const restart = this.state.phase === 'ready';
     this.update('starting', 'Preparing local AI scanner setup...');
-    this.setupTask = this.setup().catch(error => {
+    this.setupTask = this.setup(restart).catch(error => {
       if (!this.stopping) this.update('error', error instanceof Error ? error.message : String(error));
     }).finally(() => { this.setupTask = null; });
     return this.getState();
   }
 
-  private async setup(): Promise<void> {
+  private async setup(restart: boolean): Promise<void> {
     if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Automatic scanner setup currently supports Windows x64 only.');
     await fs.promises.mkdir(this.root, { recursive: true });
     await fs.promises.mkdir(this.modelDir, { recursive: true });
+    if (restart && this.child) await stopProcessAndWait(this.child);
     if (!fs.existsSync(this.executable)) {
       const archive = path.join(this.root, 'ollama-download.zip');
       const staging = path.join(this.root, 'ollama-staging');

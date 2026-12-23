@@ -61,7 +61,7 @@ export function markWatchedExpenseReviewSaved(watchedDocumentId: string) {
 
 export function updateWatchedExpenseReviewDraft(watchedDocumentId: string, draft: ScannedExpenseDraft) {
   const queue = readWatchedExpenseReviews().map(item =>
-    item.watchedDocumentId === watchedDocumentId ? { ...item, draft } : item
+    item.watchedDocumentId === watchedDocumentId || item.id === watchedDocumentId ? { ...item, draft } : item
   );
   localStorage.setItem(reviewQueueKey, JSON.stringify(queue));
 }
